@@ -1,54 +1,43 @@
 package com.binaq.composition_layer.inner_service;
 
+import com.binaq.composition_layer.contracts.CourseService;
 import com.binaq.composition_layer.dtos.*;
 import com.binaq.proto.common.v1.RequestContext;
 import com.binaq.proto.lms.v1.*;
-import org.openpdf.text.*;
-import org.openpdf.text.pdf.PdfContentByte;
-import org.openpdf.text.pdf.PdfWriter;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.core.io.Resource;
 import org.springframework.http.*;
 import org.springframework.http.codec.multipart.FilePart;
-import org.springframework.security.access.prepost.PreAuthorize;
-import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
-import org.springframework.web.bind.annotation.*;
+import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
-import org.springframework.http.ContentDisposition;
 
-import java.io.ByteArrayOutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.awt.Color;
-import java.time.LocalDate;
-import java.time.format.DateTimeFormatter;
 
-@RestController
-@RequestMapping("/api/v1/courses")
-public class CourseController {
+import static com.binaq.composition_layer.utils.CompositeLayerUtils.*;
 
+@Service
+public class CourseServiceImpl implements CourseService {
     private final LmsCoreServiceGrpc.LmsCoreServiceBlockingStub lmsStub;
     private final String mediaStorageRoot;
 
-    public CourseController(
-            LmsCoreServiceGrpc.LmsCoreServiceBlockingStub lmsStub,
-            @Value("${MEDIA_STORAGE_ROOT:/app/storage/media}") String mediaStorageRoot) {
+    public CourseServiceImpl(LmsCoreServiceGrpc.LmsCoreServiceBlockingStub lmsStub, @Value("${MEDIA_STORAGE_ROOT:/app/storage/media}") String mediaStorageRoot) {
         this.lmsStub = lmsStub;
         this.mediaStorageRoot = mediaStorageRoot;
     }
 
-    @GetMapping
-    public Mono<ResponseEntity<List<CatalogCourseDto>>> listPublishedCourses(
-            @AuthenticationPrincipal Jwt jwt) {
-
+    @Override
+    public Mono<ResponseEntity<List<CatalogCourseDto>>> listPublishedCourses(Jwt jwt) {
         RequestContext ctx = buildContext(jwt);
 
         return Mono.fromCallable(() -> {
@@ -73,11 +62,8 @@ public class CourseController {
         }).subscribeOn(Schedulers.boundedElastic());
     }
 
-    @PostMapping("/{courseId}/enroll")
-    public Mono<ResponseEntity<Map<String, String>>> enrollInCourse(
-            @AuthenticationPrincipal Jwt jwt,
-            @PathVariable String courseId) {
-
+    @Override
+    public Mono<ResponseEntity<Map<String, String>>> enrollInCourse(Jwt jwt, String courseId) {
         RequestContext ctx = buildContext(jwt);
 
         return Mono.fromCallable(() -> {
@@ -93,13 +79,8 @@ public class CourseController {
         }).subscribeOn(Schedulers.boundedElastic());
     }
 
-    @PostMapping("/{courseId}/lessons/{lessonId}/progress")
-    public Mono<ResponseEntity<ProgressUpdateResponse>> updateLessonProgress(
-            @AuthenticationPrincipal Jwt jwt,
-            @PathVariable String courseId,
-            @PathVariable String lessonId,
-            @RequestBody ProgressUpdatePayload body) {
-
+    @Override
+    public Mono<ResponseEntity<ProgressUpdateResponse>> updateLessonProgress(Jwt jwt, String courseId, String lessonId, ProgressUpdatePayload body) {
         RequestContext ctx = buildContext(jwt);
 
         return Mono.fromCallable(() -> {
@@ -125,12 +106,8 @@ public class CourseController {
         }).subscribeOn(Schedulers.boundedElastic());
     }
 
-    @GetMapping("/{courseId}/gradebook")
-    @PreAuthorize("hasAnyRole('INSTRUCTOR', 'ADMIN', 'ADMINISTRATION')")
-    public Mono<ResponseEntity<CourseGradebookDto>> getCourseGradebook(
-            @AuthenticationPrincipal Jwt jwt,
-            @PathVariable String courseId) {
-
+    @Override
+    public Mono<ResponseEntity<CourseGradebookDto>> getCourseGradebook(Jwt jwt, String courseId) {
         RequestContext ctx = buildContext(jwt);
 
         return Mono.fromCallable(() -> {
@@ -174,13 +151,8 @@ public class CourseController {
         }).subscribeOn(Schedulers.boundedElastic());
     }
 
-    @PutMapping("/{courseId}")
-    @PreAuthorize("hasAnyRole('INSTRUCTOR', 'ADMIN', 'ADMINISTRATION')")
-    public Mono<ResponseEntity<Map<String, Boolean>>> updateCourse(
-            @AuthenticationPrincipal Jwt jwt,
-            @PathVariable String courseId,
-            @RequestBody UpdateCoursePayload body) {
-
+    @Override
+    public Mono<ResponseEntity<Map<String, Boolean>>> updateCourse(Jwt jwt, String courseId, UpdateCoursePayload body) {
         RequestContext ctx = buildContext(jwt);
         return Mono.fromCallable(() -> {
             var resp = lmsStub.updateCourse(UpdateCourseRequest.newBuilder()
@@ -193,12 +165,8 @@ public class CourseController {
         }).subscribeOn(Schedulers.boundedElastic());
     }
 
-    @DeleteMapping("/{courseId}")
-    @PreAuthorize("hasAnyRole('INSTRUCTOR', 'ADMIN', 'ADMINISTRATION')")
-    public Mono<ResponseEntity<Map<String, Boolean>>> deleteCourse(
-            @AuthenticationPrincipal Jwt jwt,
-            @PathVariable String courseId) {
-
+    @Override
+    public Mono<ResponseEntity<Map<String, Boolean>>> deleteCourse(Jwt jwt, String courseId) {
         RequestContext ctx = buildContext(jwt);
         return Mono.fromCallable(() -> {
             var resp = lmsStub.deleteCourse(DeleteEntityRequest.newBuilder()
@@ -209,14 +177,8 @@ public class CourseController {
         }).subscribeOn(Schedulers.boundedElastic());
     }
 
-    @PutMapping("/{courseId}/modules/{moduleId}")
-    @PreAuthorize("hasAnyRole('INSTRUCTOR', 'ADMIN', 'ADMINISTRATION')")
-    public Mono<ResponseEntity<Map<String, Boolean>>> updateModule(
-            @AuthenticationPrincipal Jwt jwt,
-            @PathVariable String courseId,
-            @PathVariable String moduleId,
-            @RequestBody UpdateModulePayload body) {
-
+    @Override
+    public Mono<ResponseEntity<Map<String, Boolean>>> updateModule(Jwt jwt, String courseId, String moduleId, UpdateModulePayload body) {
         RequestContext ctx = buildContext(jwt);
         return Mono.fromCallable(() -> {
             var resp = lmsStub.updateModule(UpdateModuleRequest.newBuilder()
@@ -228,13 +190,8 @@ public class CourseController {
         }).subscribeOn(Schedulers.boundedElastic());
     }
 
-    @DeleteMapping("/{courseId}/modules/{moduleId}")
-    @PreAuthorize("hasAnyRole('INSTRUCTOR', 'ADMIN', 'ADMINISTRATION')")
-    public Mono<ResponseEntity<Map<String, Boolean>>> deleteModule(
-            @AuthenticationPrincipal Jwt jwt,
-            @PathVariable String courseId,
-            @PathVariable String moduleId) {
-
+    @Override
+    public Mono<ResponseEntity<Map<String, Boolean>>> deleteModule(Jwt jwt, String courseId, String moduleId) {
         RequestContext ctx = buildContext(jwt);
         return Mono.fromCallable(() -> {
             var resp = lmsStub.deleteModule(DeleteEntityRequest.newBuilder()
@@ -245,13 +202,8 @@ public class CourseController {
         }).subscribeOn(Schedulers.boundedElastic());
     }
 
-    @DeleteMapping("/{courseId}/lessons/{lessonId}")
-    @PreAuthorize("hasAnyRole('INSTRUCTOR', 'ADMIN', 'ADMINISTRATION')")
-    public Mono<ResponseEntity<Map<String, Boolean>>> deleteLesson(
-            @AuthenticationPrincipal Jwt jwt,
-            @PathVariable String courseId,
-            @PathVariable String lessonId) {
-
+    @Override
+    public Mono<ResponseEntity<Map<String, Boolean>>> deleteLesson(Jwt jwt, String courseId, String lessonId) {
         RequestContext ctx = buildContext(jwt);
         return Mono.fromCallable(() -> {
             var resp = lmsStub.deleteLesson(DeleteEntityRequest.newBuilder()
@@ -262,12 +214,8 @@ public class CourseController {
         }).subscribeOn(Schedulers.boundedElastic());
     }
 
-    @PostMapping
-    @PreAuthorize("hasAnyRole('INSTRUCTOR', 'ADMIN', 'ADMINISTRATION')")
-    public Mono<ResponseEntity<Map<String, String>>> createCourse(
-            @AuthenticationPrincipal Jwt jwt,
-            @RequestBody CreateCoursePayload body) {
-
+    @Override
+    public Mono<ResponseEntity<Map<String, String>>> createCourse(Jwt jwt, CreateCoursePayload body) {
         RequestContext ctx = buildContext(jwt);
 
         return Mono.fromCallable(() -> {
@@ -286,14 +234,8 @@ public class CourseController {
         }).subscribeOn(Schedulers.boundedElastic());
     }
 
-    @PutMapping("/{courseId}/lessons/{lessonId}")
-    @PreAuthorize("hasAnyRole('INSTRUCTOR', 'ADMIN', 'ADMINISTRATION')")
-    public Mono<ResponseEntity<Map<String, Boolean>>> updateLesson(
-            @AuthenticationPrincipal Jwt jwt,
-            @PathVariable String courseId,
-            @PathVariable String lessonId,
-            @RequestBody UpdateLessonPayload body) {
-
+    @Override
+    public Mono<ResponseEntity<Map<String, Boolean>>> updateLesson(Jwt jwt, String courseId, String lessonId, UpdateLessonPayload body) {
         RequestContext ctx = buildContext(jwt);
 
         return Mono.fromCallable(() -> {
@@ -344,10 +286,8 @@ public class CourseController {
         }).subscribeOn(Schedulers.boundedElastic());
     }
 
-    @GetMapping("/me/performance")
-    public Mono<ResponseEntity<LearnerPerformanceDto>> getMyPerformance(
-            @AuthenticationPrincipal Jwt jwt) {
-
+    @Override
+    public Mono<ResponseEntity<LearnerPerformanceDto>> getMyPerformance(Jwt jwt) {
         RequestContext ctx = buildContext(jwt);
 
         return Mono.fromCallable(() -> {
@@ -381,12 +321,8 @@ public class CourseController {
             ));
         }).subscribeOn(Schedulers.boundedElastic());
     }
-
-    @GetMapping("/{courseId}")
-    public Mono<ResponseEntity<CourseDetailDto>> getCourseDetails(
-            @AuthenticationPrincipal Jwt jwt,
-            @PathVariable String courseId) {
-
+    @Override
+    public Mono<ResponseEntity<CourseDetailDto>> getCourseDetails(Jwt jwt, String courseId) {
         RequestContext ctx = buildContext(jwt);
 
         return Mono.fromCallable(() -> {
@@ -447,13 +383,8 @@ public class CourseController {
         }).subscribeOn(Schedulers.boundedElastic());
     }
 
-    @PostMapping("/{courseId}/lessons")
-    @PreAuthorize("hasAnyRole('INSTRUCTOR', 'ADMIN', 'ADMINISTRATION')")
-    public Mono<ResponseEntity<Map<String, String>>> addLesson(
-            @AuthenticationPrincipal Jwt jwt,
-            @PathVariable String courseId,
-            @RequestBody AddLessonPayload body) {
-
+    @Override
+    public Mono<ResponseEntity<Map<String, String>>> addLesson(Jwt jwt, String courseId, AddLessonPayload body) {
         RequestContext ctx = buildContext(jwt);
 
         return Mono.fromCallable(() -> {
@@ -509,12 +440,8 @@ public class CourseController {
         }).subscribeOn(Schedulers.boundedElastic());
     }
 
-    @PostMapping(value = "/attachments", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    @PreAuthorize("hasAnyRole('INSTRUCTOR', 'ADMIN', 'ADMINISTRATION')")
-    public Mono<ResponseEntity<AttachmentDto>> uploadAttachment(
-            @AuthenticationPrincipal Jwt jwt,
-            @RequestPart("file") FilePart filePart) {
-
+    @Override
+    public Mono<ResponseEntity<AttachmentDto>> uploadAttachment(Jwt jwt, FilePart filePart) {
         String tenantId = resolveTenantId(jwt);
         String originalName = filePart.filename();
         String safeName = UUID.randomUUID() + "-" + originalName.replaceAll("[^a-zA-Z0-9._-]", "_");
@@ -530,11 +457,8 @@ public class CourseController {
                 .thenReturn(ResponseEntity.ok(new AttachmentDto(originalName, fileType, publicUrl)));
     }
 
-    @GetMapping("/attachments/{tenantId}/{filename}")
-    public Mono<ResponseEntity<Resource>> getAttachment(
-            @PathVariable String tenantId,
-            @PathVariable String filename) {
-
+    @Override
+    public Mono<ResponseEntity<Resource>> getAttachment(String tenantId, String filename) {
         return Mono.fromCallable(() -> {
             Path baseDir = Paths.get(mediaStorageRoot, "attachments", tenantId).normalize().toAbsolutePath();
             Path filePath = baseDir.resolve(filename).normalize().toAbsolutePath();
@@ -566,12 +490,8 @@ public class CourseController {
         }).subscribeOn(Schedulers.boundedElastic());
     }
 
-    @GetMapping("/{courseId}/lessons/{lessonId}/comments")
-    public Mono<ResponseEntity<List<LessonCommentDto>>> listLessonComments(
-            @AuthenticationPrincipal Jwt jwt,
-            @PathVariable String courseId,
-            @PathVariable String lessonId) {
-
+    @Override
+    public Mono<ResponseEntity<List<LessonCommentDto>>> listLessonComments(Jwt jwt, String courseId, String lessonId) {
         RequestContext ctx = buildContext(jwt);
 
         return Mono.fromCallable(() -> {
@@ -597,13 +517,8 @@ public class CourseController {
         }).subscribeOn(Schedulers.boundedElastic());
     }
 
-    @PostMapping("/{courseId}/lessons/{lessonId}/comments")
-    public Mono<ResponseEntity<LessonCommentDto>> createLessonComment(
-            @AuthenticationPrincipal Jwt jwt,
-            @PathVariable String courseId,
-            @PathVariable String lessonId,
-            @RequestBody CreateCommentPayload body) {
-
+    @Override
+    public Mono<ResponseEntity<LessonCommentDto>> createLessonComment(Jwt jwt, String courseId, String lessonId, CreateCommentPayload body) {
         RequestContext ctx = buildContext(jwt);
         String username = jwt.getClaimAsString("preferred_username");
         if (username == null || username.isBlank()) {
@@ -645,15 +560,8 @@ public class CourseController {
         }).subscribeOn(Schedulers.boundedElastic());
     }
 
-    @PutMapping("/{courseId}/lessons/{lessonId}/comments/{commentId}/resolve")
-    @PreAuthorize("hasAnyRole('INSTRUCTOR', 'ADMIN', 'ADMINISTRATION')")
-    public Mono<ResponseEntity<Map<String, Boolean>>> toggleCommentResolved(
-            @AuthenticationPrincipal Jwt jwt,
-            @PathVariable String courseId,
-            @PathVariable String lessonId,
-            @PathVariable String commentId,
-            @RequestBody ResolveCommentPayload body) {
-
+    @Override
+    public Mono<ResponseEntity<Map<String, Boolean>>> toggleCommentResolved(Jwt jwt, String courseId, String lessonId, String commentId, ResolveCommentPayload body) {
         RequestContext ctx = buildContext(jwt);
 
         return Mono.fromCallable(() -> {
@@ -666,13 +574,8 @@ public class CourseController {
         }).subscribeOn(Schedulers.boundedElastic());
     }
 
-    @DeleteMapping("/{courseId}/lessons/{lessonId}/comments/{commentId}")
-    public Mono<ResponseEntity<Map<String, Boolean>>> deleteLessonComment(
-            @AuthenticationPrincipal Jwt jwt,
-            @PathVariable String courseId,
-            @PathVariable String lessonId,
-            @PathVariable String commentId) {
-
+    @Override
+    public Mono<ResponseEntity<Map<String, Boolean>>> deleteLessonComment(Jwt jwt, String courseId, String lessonId, String commentId) {
         RequestContext ctx = buildContext(jwt);
 
         return Mono.fromCallable(() -> {
@@ -684,11 +587,8 @@ public class CourseController {
         }).subscribeOn(Schedulers.boundedElastic());
     }
 
-    @GetMapping(value = "/{courseId}/certificate", produces = MediaType.APPLICATION_PDF_VALUE)
-    public Mono<ResponseEntity<byte[]>> downloadCertificate(
-            @AuthenticationPrincipal Jwt jwt,
-            @PathVariable String courseId) {
-
+    @Override
+    public Mono<ResponseEntity<byte[]>> downloadCertificate(Jwt jwt, String courseId) {
         RequestContext ctx = buildContext(jwt);
         String learnerName = jwt.getClaimAsString("name");
         if (learnerName == null || learnerName.isBlank()) {
@@ -740,109 +640,5 @@ public class CourseController {
 
             return new ResponseEntity<>(pdfBytes, headers, HttpStatus.OK);
         }).subscribeOn(Schedulers.boundedElastic());
-    }
-
-    private byte[] renderCertificatePdf(
-            String learnerName,
-            String courseTitle,
-            String issuedDate,
-            String verificationCode) throws Exception {
-
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        Document document = new Document(PageSize.A4.rotate(), 50, 50, 50, 50);
-        PdfWriter writer = PdfWriter.getInstance(document, out);
-        document.open();
-
-        // Decorative double border
-        PdfContentByte canvas = writer.getDirectContent();
-        Rectangle outerBorder = new Rectangle(24, 24, PageSize.A4.rotate().getWidth() - 24, PageSize.A4.rotate().getHeight() - 24);
-        outerBorder.setBorder(Rectangle.BOX);
-        outerBorder.setBorderWidth(3f);
-        outerBorder.setBorderColor(new Color(79, 70, 229)); // Indigo-600
-        canvas.rectangle(outerBorder);
-
-        Rectangle innerBorder = new Rectangle(32, 32, PageSize.A4.rotate().getWidth() - 32, PageSize.A4.rotate().getHeight() - 32);
-        innerBorder.setBorder(Rectangle.BOX);
-        innerBorder.setBorderWidth(1f);
-        innerBorder.setBorderColor(new Color(16, 185, 129)); // Emerald-500
-        canvas.rectangle(innerBorder);
-
-        Font brandFont = new Font(Font.HELVETICA, 14, Font.BOLD, new Color(79, 70, 229));
-        Font titleFont = new Font(Font.HELVETICA, 32, Font.BOLD, new Color(15, 23, 42));
-        Font subtitleFont = new Font(Font.HELVETICA, 13, Font.NORMAL, new Color(100, 116, 139));
-        Font nameFont = new Font(Font.TIMES_ROMAN, 30, Font.BOLDITALIC, new Color(15, 23, 42));
-        Font courseFont = new Font(Font.HELVETICA, 20, Font.BOLD, new Color(5, 150, 105));
-        Font metaFont = new Font(Font.HELVETICA, 10, Font.NORMAL, new Color(100, 116, 139));
-
-        Paragraph brand = new Paragraph("BINAQ LEARNING PLATFORM", brandFont);
-        brand.setAlignment(Element.ALIGN_CENTER);
-        brand.setSpacingBefore(25f);
-        document.add(brand);
-
-        Paragraph header = new Paragraph("Certificate of Completion", titleFont);
-        header.setAlignment(Element.ALIGN_CENTER);
-        header.setSpacingBefore(12f);
-        document.add(header);
-
-        Paragraph presentedTo = new Paragraph("This certifies that", subtitleFont);
-        presentedTo.setAlignment(Element.ALIGN_CENTER);
-        presentedTo.setSpacingBefore(28f);
-        document.add(presentedTo);
-
-        Paragraph learner = new Paragraph(learnerName, nameFont);
-        learner.setAlignment(Element.ALIGN_CENTER);
-        learner.setSpacingBefore(10f);
-        document.add(learner);
-
-        Paragraph completedText = new Paragraph("has successfully completed all lessons and assessments for", subtitleFont);
-        completedText.setAlignment(Element.ALIGN_CENTER);
-        completedText.setSpacingBefore(18f);
-        document.add(completedText);
-
-        Paragraph course = new Paragraph(courseTitle, courseFont);
-        course.setAlignment(Element.ALIGN_CENTER);
-        course.setSpacingBefore(12f);
-        document.add(course);
-
-        Paragraph footer = new Paragraph(
-                "Issued on " + issuedDate + "   •   Credential ID: " + verificationCode,
-                metaFont
-        );
-        footer.setAlignment(Element.ALIGN_CENTER);
-        footer.setSpacingBefore(48f);
-        document.add(footer);
-
-        document.close();
-        return out.toByteArray();
-    }
-
-
-    private RequestContext buildContext(Jwt jwt) {
-        String tenantId = resolveTenantId(jwt);
-        String userId = (jwt != null && jwt.getSubject() != null && !jwt.getSubject().isBlank())
-                ? jwt.getSubject()
-                : "22222222-2222-2222-2222-222222222222";
-        return RequestContext.newBuilder()
-                .setTenantId(tenantId)
-                .setUserId(userId)
-                .build();
-    }
-
-    private String resolveTenantId(Jwt jwt) {
-        if (jwt != null) {
-            String claim = jwt.getClaimAsString("tenant_id");
-            if (claim != null && !claim.isBlank()) {
-                return claim;
-            }
-        }
-        return "11111111-1111-1111-1111-111111111111";
-    }
-
-    private String detectFileType(String filename) {
-        String lower = filename.toLowerCase();
-        if (lower.endsWith(".pdf")) return "PDF";
-        if (lower.endsWith(".png") || lower.endsWith(".jpg") || lower.endsWith(".jpeg") || lower.endsWith(".svg") || lower.endsWith(".webp")) return "IMAGE";
-        if (lower.endsWith(".zip") || lower.endsWith(".rs") || lower.endsWith(".java") || lower.endsWith(".go") || lower.endsWith(".ts") || lower.endsWith(".py")) return "CODE";
-        return "OTHER";
     }
 }

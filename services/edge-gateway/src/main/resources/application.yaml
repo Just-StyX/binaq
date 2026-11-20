@@ -80,6 +80,9 @@ spring:
             user-info-uri: ${KC_INTERNAL_URL:http://keycloak:8080/auth}/realms/binaq/protocol/openid-connect/userinfo
             jwk-set-uri: ${KC_INTERNAL_URL:http://keycloak:8080/auth}/realms/binaq/protocol/openid-connect/certs
             user-name-attribute: preferred_username
+      resourceserver:
+        jwt:
+          jwk-set-uri: ${KC_JWK_SET_URI:http://keycloak:8080/auth/realms/binaq/protocol/openid-connect/certs}
 
 server:
   port: 8000 # Use 8000 locally if Keycloak runs on 8080, or 8080 behind Nginx

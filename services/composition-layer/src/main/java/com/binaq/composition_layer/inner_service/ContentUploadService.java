@@ -1,16 +1,14 @@
 package com.binaq.composition_layer.inner_service;
 
-import com.binaq.composition_layer.utils.AuthenticationUtils;
+import com.binaq.composition_layer.contracts.ContentUpload;
+import com.binaq.composition_layer.utils.CompositeLayerUtils;
 import com.binaq.proto.common.v1.RequestContext;
 import com.binaq.proto.media.v1.MediaServiceGrpc;
 import com.binaq.proto.media.v1.PlaybackRequest;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
-import org.springframework.http.MediaType;
 import org.springframework.http.codec.multipart.FilePart;
-import org.springframework.security.access.prepost.PreAuthorize;
-import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
-import org.springframework.web.bind.annotation.*;
+import org.springframework.stereotype.Service;
 import reactor.core.publisher.Mono;
 
 import java.nio.file.Files;
@@ -19,30 +17,19 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
-@RestController
-@RequestMapping("/api/v1")
-public class ContentUploadController {
-
+@Service
+public class ContentUploadService implements ContentUpload {
     private final RabbitTemplate rabbitTemplate;
     private final MediaServiceGrpc.MediaServiceBlockingStub mediaStub;
 
-    public ContentUploadController(
-            RabbitTemplate rabbitTemplate,
-            MediaServiceGrpc.MediaServiceBlockingStub mediaStub) {
+    public ContentUploadService(RabbitTemplate rabbitTemplate, MediaServiceGrpc.MediaServiceBlockingStub mediaStub) {
         this.rabbitTemplate = rabbitTemplate;
         this.mediaStub = mediaStub;
     }
 
-    @PreAuthorize("hasAnyRole('INSTRUCTOR', 'ADMIN', 'ADMINISTRATION')")
-    @PostMapping(value = "/content/upload", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    public Mono<Map<String, String>> uploadLessonVideo(
-            @AuthenticationPrincipal Jwt jwt,
-            @RequestPart("title") String title,
-            @RequestPart("summary") String summary,
-            @RequestPart(value = "skills", required = false) String skillsCsv,
-            @RequestPart("file") FilePart filePart) {
-
-        var ctx = AuthenticationUtils.tenantIdUserIdRoles(jwt);
+    @Override
+    public Mono<Map<String, String>> uploadLessonVideo(Jwt jwt, String title, String summary, String skillsCsv, FilePart filePart) {
+        var ctx = CompositeLayerUtils.tenantIdUserIdRoles(jwt);
         String mediaId = UUID.randomUUID().toString();
         Path rawDir = Path.of("/app/storage/media/raw", ctx.tenantId());
         Path targetFile = rawDir.resolve(mediaId + ".mp4");
@@ -76,11 +63,9 @@ public class ContentUploadController {
                 ));
     }
 
-    @GetMapping("/media/{mediaId}/playback")
-    public Mono<Map<String, Object>> getPlaybackUrl(
-            @AuthenticationPrincipal Jwt jwt,
-            @PathVariable String mediaId) {
-        var ctx = AuthenticationUtils.tenantIdUserIdRoles(jwt);
+    @Override
+    public Mono<Map<String, Object>> getPlaybackUrl(Jwt jwt, String mediaId) {
+        var ctx = CompositeLayerUtils.tenantIdUserIdRoles(jwt);
         return Mono.fromCallable(() -> {
             var resp = mediaStub.getPlaybackUrl(PlaybackRequest.newBuilder()
                     .setCtx(RequestContext.newBuilder()

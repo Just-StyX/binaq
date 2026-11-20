@@ -34,3 +34,5 @@ node_modules/
 gradle/
 .gradle/
 build/
+.env.test
+.env

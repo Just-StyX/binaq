@@ -1,7 +1,11 @@
 SHELL := /usr/bin/env bash
-.PHONY: help build-java build-images up seed-vault seed-db bootstrap logs down clean
+-include .env.test
+export
 
-# Directory paths (adjust if your Java folders are named differently)
+.PHONY: help build-java build-images up seed-vault seed-db bootstrap logs \
+        test-java test-rust test-go smoke-test verify down clean
+
+# Directory paths
 GATEWAY_DIR     := services/edge-gateway
 COMPOSITION_DIR := services/composition-layer
 
@@ -45,6 +49,24 @@ bootstrap: build-images ## One-command full stack build, boot, Vault seed, and D
 
 logs: ## Tail logs across all Binaq containers
 	docker compose logs -f --tail=100
+
+test-java: ## Run Gradle unit tests for edge-gateway and composition-layer
+	cd $(GATEWAY_DIR) && ./gradlew test
+	cd $(COMPOSITION_DIR) && ./gradlew test
+
+test-rust: ## Run Cargo unit tests for Rust gRPC microservices
+	cd services/lms-core-service && cargo test
+	cd services/lxp-overlay-service && cargo test
+
+test-go: ## Run Go unit tests for media-server-service
+	cd services/media-server-service && go test ./...
+
+smoke-test: ## Run 8-stage end-to-end smoke test against running stack
+	@test -n "$(CLIENT_SECRET)" || (echo "Error: CLIENT_SECRET is not set. Export CLIENT_SECRET or add it to .env.test" && exit 1)
+	@chmod +x scripts/smoke-test.sh
+	./scripts/smoke-test.sh
+
+verify: test-java test-rust test-go smoke-test ## Run all unit tests and end-to-end smoke tests
 
 down: ## Stop all Binaq containers
 	docker compose down

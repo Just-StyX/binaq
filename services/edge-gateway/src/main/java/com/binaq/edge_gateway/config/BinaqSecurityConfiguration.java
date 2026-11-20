@@ -68,6 +68,7 @@ public class BinaqSecurityConfiguration {
                                 new RedirectServerAuthenticationSuccessHandler("/dashboard")
                         )
                 )
+                .oauth2ResourceServer(oauth2 -> oauth2.jwt(Customizer.withDefaults()))
                 .logout(logoutSpec -> logoutSpec
                         .requiresLogout(new PathPatternParserServerWebExchangeMatcher("/logout", HttpMethod.GET))
                         .logoutSuccessHandler((exchange, authentication) -> {

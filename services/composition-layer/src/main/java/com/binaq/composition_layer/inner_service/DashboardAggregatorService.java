@@ -1,5 +1,6 @@
 package com.binaq.composition_layer.inner_service;
 
+import com.binaq.composition_layer.contracts.DashboardService;
 import com.binaq.composition_layer.dtos.DashboardPayload;
 import com.binaq.proto.common.v1.Pagination;
 import com.binaq.proto.common.v1.RequestContext;
@@ -21,7 +22,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
 @Service
-public class DashboardAggregatorService {
+public class DashboardAggregatorService implements DashboardService {
 
     private static final Logger log = LoggerFactory.getLogger(DashboardAggregatorService.class);
 
@@ -38,6 +39,7 @@ public class DashboardAggregatorService {
         this.taskExecutor = taskExecutor;
     }
 
+    @Override
     public CompletableFuture<DashboardPayload> getLearnerDashboard(String tenantId, String userId, List<String> roles, int page, int size) {
         RequestContext ctx = RequestContext.newBuilder()
                 .setTenantId(tenantId)
