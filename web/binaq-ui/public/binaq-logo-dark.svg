@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 380 120" width="380" height="120" fill="none">
+  <defs>
+    <linearGradient id="binaq-indigo-dark" x1="16" y1="20" x2="96" y2="100" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#818CF8"/>
+      <stop offset="100%" stop-color="#4F46E5"/>
+    </linearGradient>
+    <linearGradient id="binaq-emerald-dark" x1="28" y1="16" x2="96" y2="76" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#34D399"/>
+      <stop offset="100%" stop-color="#10B981"/>
+    </linearGradient>
+  </defs>
+  <rect x="12" y="12" width="96" height="96" rx="24" fill="#1E293B" stroke="#334155" stroke-width="2"/>
+  <path d="M60 84L90 68L60 52L30 68L60 84Z" fill="url(#binaq-indigo-dark)" opacity="0.45"/>
+  <path d="M30 68L60 84L90 68V75L60 91L30 75V68Z" fill="url(#binaq-indigo-dark)"/>
+  <path d="M60 64L90 48L60 32L30 48L60 64Z" fill="url(#binaq-emerald-dark)"/>
+  <circle cx="60" cy="48" r="6" fill="#FFFFFF"/>
+  <circle cx="88" cy="30" r="4.5" fill="#34D399"/>
+  <path d="M132 26H154C163.5 26 169 31 169 38.5C169 44 165.5 48 160.5 49.8C166.8 51.5 171 56.2 171 63C171 71.5 164.5 77 154.5 77H132V26ZM143 46H152.5C156.8 46 159.2 43.8 159.2 40.2C159.2 36.6 156.8 34.5 152.5 34.5H143V46ZM143 68.5H153.5C158.2 68.5 160.8 66.2 160.8 62.2C160.8 58.2 158.2 55.8 153.5 55.8H143V68.5Z" fill="#FFFFFF"/>
+  <rect x="181" y="40" width="10.5" height="37" rx="2" fill="#FFFFFF"/>
+  <circle cx="186.25" cy="29.5" r="6" fill="#34D399"/>
+  <path d="M203 40H213V45.5C215.5 41.5 219.8 39.2 225.2 39.2C233.5 39.2 239 44.8 239 54.2V77H228.5V56C228.5 50.6 225.6 47.8 221 47.8C216.2 47.8 213.5 50.8 213.5 56.2V77H203V40Z" fill="#FFFFFF"/>
+  <path d="M262.5 39.2C273 39.2 279.5 44.8 279.5 54.5V77H269.5V72C267.2 75.6 263.2 77.8 257.8 77.8C250.2 77.8 245 73.2 245 66.4C245 59.2 250.5 55.2 260.2 55.2H269V54C269 49.6 266.2 47.2 261.2 47.2C257 47.2 254.2 49 253.5 52H244.2C245.2 44 252 39.2 262.5 39.2ZM260.2 70.2C265.2 70.2 269 67.2 269 62.5V61.2H261C256.5 61.2 254.5 63 254.5 65.8C254.5 68.5 256.8 70.2 260.2 70.2Z" fill="#FFFFFF"/>
+  <path d="M304.5 39.2C310.2 39.2 314.8 41.6 317.2 45.6V40H327.5V91H317V72.2C314.5 75.8 310 77.8 304.5 77.8C294.2 77.8 287 69.8 287 58.5C287 47.2 294.2 39.2 304.5 39.2ZM307.2 69.2C313.2 69.2 317.2 64.8 317.2 58.5C317.2 52.2 313.2 47.8 307.2 47.8C301.2 47.8 297.5 52.2 297.5 58.5C297.5 64.8 301.2 69.2 307.2 69.2Z" fill="#FFFFFF"/>
+  <circle cx="342" cy="71" r="5.5" fill="#34D399"/>
+  <text x="133" y="99" fill="#94A3B8" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" letter-spacing="2.4">LEARNING EXPERIENCE</text>
+</svg>

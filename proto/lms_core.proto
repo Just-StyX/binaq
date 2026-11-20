@@ -1,0 +1,317 @@
+syntax = "proto3";
+package binaq.lms.v1;
+
+import "common.proto";
+
+option java_multiple_files = true;
+option java_package = "com.binaq.proto.lms.v1";
+option go_package = "binaq/proto/lms/v1;lmsv1";
+
+service LmsCoreService {
+  rpc GetCourseDetails (GetCourseRequest) returns (CourseResponse);
+  rpc ListUserEnrollments (ListEnrollmentsRequest) returns (ListEnrollmentsResponse);
+  rpc UpdateLessonProgress (UpdateProgressRequest) returns (ProgressResponse);
+  rpc CreateCourse (CreateCourseRequest) returns (CreateCourseResponse);
+  rpc AddLesson (AddLessonRequest) returns (AddLessonResponse);
+  rpc ListPublishedCourses (ListPublishedCoursesRequest) returns (ListPublishedCoursesResponse);
+  rpc EnrollUser (EnrollUserRequest) returns (EnrollUserResponse);
+
+  // Course, Module & Lesson Edit / Delete
+  rpc UpdateCourse (UpdateCourseRequest) returns (MutateResponse);
+  rpc DeleteCourse (DeleteEntityRequest) returns (MutateResponse);
+  rpc UpdateModule (UpdateModuleRequest) returns (MutateResponse);
+  rpc DeleteModule (DeleteEntityRequest) returns (MutateResponse);
+  rpc UpdateLesson (UpdateLessonRequest) returns (MutateResponse);
+  rpc DeleteLesson (DeleteEntityRequest) returns (MutateResponse);
+
+  // Instructor Gradebook & Learner Analytics
+  rpc GetCourseGradebook (GetCourseGradebookRequest) returns (CourseGradebookResponse);
+
+  // Lesson Discussion Threads & Q&A
+  rpc ListLessonComments (ListLessonCommentsRequest) returns (ListLessonCommentsResponse);
+  rpc CreateLessonComment (CreateLessonCommentRequest) returns (LessonCommentItem);
+  rpc ToggleCommentResolved (ToggleCommentResolvedRequest) returns (MutateResponse);
+  rpc DeleteLessonComment (DeleteEntityRequest) returns (MutateResponse);
+
+  // Student Performance Tracker
+  rpc GetLearnerPerformance (GetLearnerPerformanceRequest) returns (LearnerPerformanceResponse);
+}
+
+message GetLearnerPerformanceRequest {
+  binaq.common.v1.RequestContext ctx = 1;
+}
+
+message CoursePerformanceItem {
+  string course_id = 1;
+  string course_title = 2;
+  string status = 3;
+  double completion_pct = 4;
+  int32 completed_lessons = 5;
+  int32 total_lessons = 6;
+  optional double average_quiz_score = 7;
+  int32 watch_time_seconds = 8;
+  string enrolled_at = 9;
+  string completed_at = 10;
+}
+
+message LearnerPerformanceResponse {
+  int32 total_enrolled_courses = 1;
+  int32 completed_courses = 2;
+  double overall_completion_pct = 3;
+  optional double overall_quiz_average = 4;
+  int32 total_watch_time_seconds = 5;
+  int32 total_quizzes_taken = 6;
+  repeated CoursePerformanceItem courses = 7;
+}
+
+message ListLessonCommentsRequest {
+  binaq.common.v1.RequestContext ctx = 1;
+  string lesson_id = 2;
+}
+
+message CreateLessonCommentRequest {
+  binaq.common.v1.RequestContext ctx = 1;
+  string lesson_id = 2;
+  string parent_id = 3;
+  string author_name = 4;
+  string author_role = 5;
+  string body = 6;
+}
+
+message ToggleCommentResolvedRequest {
+  binaq.common.v1.RequestContext ctx = 1;
+  string comment_id = 2;
+  bool is_resolved = 3;
+}
+
+message LessonCommentItem {
+  string id = 1;
+  string lesson_id = 2;
+  string parent_id = 3;
+  string user_id = 4;
+  string author_name = 5;
+  string author_role = 6;
+  string body = 7;
+  bool is_resolved = 8;
+  string created_at = 9;
+}
+
+message ListLessonCommentsResponse {
+  repeated LessonCommentItem comments = 1;
+}
+
+message UpdateLessonRequest {
+  binaq.common.v1.RequestContext ctx = 1;
+  string lesson_id = 2;
+  string title = 3;
+  string content_type = 4;
+  string content_markdown = 5;
+  string media_id = 6;
+  repeated AttachmentItem attachments = 7;
+  repeated QuizQuestion quiz_questions = 8;
+}
+
+message QuizOption {
+  string id = 1;
+  string text = 2;
+  string image_url = 3; // Optional diagram/image on answer choice
+  bool is_correct = 4;
+}
+
+message QuizQuestion {
+  string id = 1;
+  string prompt_markdown = 2; // Supports Markdown + LaTeX math
+  string question_type = 3;   // SINGLE_CHOICE, MULTI_CHOICE, OPEN_ENDED
+  string image_url = 4;       // Optional diagram/image on question
+  string media_id = 5;        // Optional HLS video on question
+  repeated QuizOption options = 6;
+  string expected_answer = 7; // Reference answer / keywords for OPEN_ENDED
+}
+
+message ListPublishedCoursesRequest {
+  binaq.common.v1.RequestContext ctx = 1;
+}
+
+message CatalogCourseSummary {
+  string id = 1;
+  string title = 2;
+  string description = 3;
+  string instructor_id = 4;
+  int32 module_count = 5;
+  int32 lesson_count = 6;
+  bool is_enrolled = 7;
+  double completion_percentage = 8;
+}
+
+message ListPublishedCoursesResponse {
+  repeated CatalogCourseSummary courses = 1;
+}
+
+message EnrollUserRequest {
+  binaq.common.v1.RequestContext ctx = 1;
+  string course_id = 2;
+}
+
+message EnrollUserResponse {
+  string enrollment_id = 1;
+  string status = 2;
+}
+
+
+message GetCourseRequest {
+  binaq.common.v1.RequestContext ctx = 1;
+  string course_id = 2;
+}
+
+message AttachmentItem {
+  string name = 1;
+  string file_type = 2; // PDF, IMAGE, CODE, OTHER
+  string url = 3;
+}
+
+message Lesson {
+  string id = 1;
+  string title = 2;
+  string content_type = 3; // VIDEO, ARTICLE, QUIZ
+  string media_id = 4;     // Reference to Go Media Service
+  int32 order_index = 5;
+  bool is_completed = 6;
+  string content_markdown = 7;
+  repeated AttachmentItem attachments = 8;
+  repeated QuizQuestion quiz_questions = 9;
+  optional double quiz_score = 10;
+}
+
+message Module {
+  string id = 1;
+  string title = 2;
+  int32 order_index = 3;
+  repeated Lesson lessons = 4;
+}
+
+message CourseResponse {
+  string id = 1;
+  string title = 2;
+  string description = 3;
+  string instructor_id = 4;
+  repeated Module modules = 5;
+}
+
+message ListEnrollmentsRequest {
+  binaq.common.v1.RequestContext ctx = 1;
+  binaq.common.v1.Pagination pagination = 2;
+}
+
+message EnrollmentSummary {
+  string course_id = 1;
+  string course_title = 2;
+  double completion_percentage = 3;
+  string status = 4; // ACTIVE, COMPLETED, OVERDUE
+  string due_date_iso = 5;
+}
+
+message ListEnrollmentsResponse {
+  repeated EnrollmentSummary enrollments = 1;
+  int32 total_count = 2;
+}
+
+message UpdateProgressRequest {
+  binaq.common.v1.RequestContext ctx = 1;
+  string course_id = 2;
+  string lesson_id = 3;
+  bool completed = 4;
+  optional double quiz_score = 5;
+  int32 watch_time_seconds = 6;
+}
+
+message GetCourseGradebookRequest {
+  binaq.common.v1.RequestContext ctx = 1;
+  string course_id = 2;
+}
+
+message LessonGradeItem {
+  string lesson_id = 1;
+  string lesson_title = 2;
+  string content_type = 3;
+  bool is_completed = 4;
+  optional double quiz_score = 5;
+  int32 watch_time_seconds = 6;
+}
+
+message StudentGradebookRow {
+  string user_id = 1;
+  string status = 2;
+  double completion_pct = 3;
+  int32 completed_lessons = 4;
+  int32 total_lessons = 5;
+  optional double average_quiz_score = 6;
+  int32 total_watch_time_seconds = 7;
+  string enrolled_at = 8;
+  string completed_at = 9;
+  repeated LessonGradeItem lesson_grades = 10;
+}
+
+message CourseGradebookResponse {
+  string course_id = 1;
+  string course_title = 2;
+  int32 total_enrolled = 3;
+  double average_completion_pct = 4;
+  optional double average_quiz_score = 5;
+  repeated StudentGradebookRow students = 6;
+}
+
+message ProgressResponse {
+  bool success = 1;
+  double updated_course_percentage = 2;
+}
+
+message CreateCourseRequest {
+  binaq.common.v1.RequestContext ctx = 1;
+  string title = 2;
+  string description = 3;
+  bool auto_enroll_creator = 4;
+}
+
+message CreateCourseResponse {
+  string course_id = 1;
+  string status = 2;
+}
+
+message AddLessonRequest {
+  binaq.common.v1.RequestContext ctx = 1;
+  string course_id = 2;
+  string module_title = 3;
+  string title = 4;
+  string content_type = 5; // VIDEO, ARTICLE, QUIZ
+  string content_markdown = 6;
+  string media_id = 7;
+  repeated AttachmentItem attachments = 8;
+  repeated QuizQuestion quiz_questions = 9;
+}
+
+message AddLessonResponse {
+  string module_id = 1;
+  string lesson_id = 2;
+}
+
+message UpdateCourseRequest {
+  binaq.common.v1.RequestContext ctx = 1;
+  string course_id = 2;
+  string title = 3;
+  string description = 4;
+}
+
+message UpdateModuleRequest {
+  binaq.common.v1.RequestContext ctx = 1;
+  string module_id = 2;
+  string title = 3;
+}
+
+message DeleteEntityRequest {
+  binaq.common.v1.RequestContext ctx = 1;
+  string id = 2;
+}
+
+message MutateResponse {
+  bool success = 1;
+}

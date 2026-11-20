@@ -1,0 +1,123 @@
+<div class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs">
+      <div class="w-full max-w-lg rounded-2xl border border-slate-200 bg-white p-6 shadow-xl">
+        <!-- Header -->
+        <div class="mb-5 flex items-center justify-between border-b border-slate-100 pb-4">
+          <div>
+            <h2 class="text-lg font-bold text-slate-900">Upload Learning Video</h2>
+            <p class="text-xs text-slate-500">
+              Transcodes to adaptive HLS and indexes into LXP vector search.
+            </p>
+          </div>
+          <button
+            type="button"
+            [disabled]="uploading()"
+            (click)="close.emit()"
+            class="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600 disabled:opacity-40"
+          >
+            &#10005;
+          </button>
+        </div>
+
+        <!-- Form -->
+        <form (ngSubmit)="submitUpload()" class="space-y-4">
+          <div>
+            <label class="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-600">
+              Lesson Title *
+            </label>
+            <input
+              type="text"
+              name="title"
+              [(ngModel)]="title"
+              required
+              [disabled]="uploading()"
+              placeholder="e.g. Zero-Copy gRPC Streaming in Rust"
+              class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 disabled:bg-slate-50"
+            />
+          </div>
+
+          <div>
+            <label class="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-600">
+              Summary
+            </label>
+            <textarea
+              name="summary"
+              [(ngModel)]="summary"
+              rows="2"
+              [disabled]="uploading()"
+              placeholder="Brief overview used for semantic skill matching..."
+              class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 disabled:bg-slate-50"
+            ></textarea>
+          </div>
+
+          <div>
+            <label class="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-600">
+              Skill Tags (comma-separated)
+            </label>
+            <input
+              type="text"
+              name="skills"
+              [(ngModel)]="skills"
+              [disabled]="uploading()"
+              placeholder="Rust, gRPC, Distributed Systems"
+              class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 disabled:bg-slate-50"
+            />
+          </div>
+
+          <div>
+            <label class="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-600">
+              Video File (.mp4) *
+            </label>
+            <input
+              type="file"
+              accept="video/mp4,video/*"
+              (change)="onFileSelected($event)"
+              [disabled]="uploading()"
+              class="block w-full cursor-pointer rounded-lg border border-dashed border-slate-300 bg-slate-50 p-3 text-xs text-slate-600 file:mr-3 file:rounded-md file:border-0 file:bg-indigo-600 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-white hover:file:bg-indigo-500"
+            />
+          </div>
+
+          <!-- Live Upload Progress Bar -->
+          @if (uploading() || progress() > 0) {
+            <div class="rounded-xl border border-slate-200 bg-slate-50 p-3.5">
+              <div class="mb-1.5 flex items-center justify-between text-xs font-medium">
+                <span class="text-slate-700">
+                  {{ progress() < 100 ? 'Uploading video stream...' : 'Queued for FFmpeg HLS & pgvector...' }}
+                </span>
+                <span class="font-bold text-indigo-600">{{ progress() }}%</span>
+              </div>
+              <div class="h-2 w-full overflow-hidden rounded-full bg-slate-200">
+                <div
+                  class="h-full rounded-full bg-indigo-600 transition-all duration-200"
+                  [style.width.%]="progress()"
+                ></div>
+              </div>
+            </div>
+          }
+
+          @if (errorMessage()) {
+            <p class="rounded-lg bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">
+              {{ errorMessage() }}
+            </p>
+          }
+
+          <!-- Footer Actions -->
+          <div class="flex items-center justify-end gap-3 pt-2">
+            <button
+              type="button"
+              [disabled]="uploading()"
+              (click)="close.emit()"
+              class="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              [disabled]="uploading() || !selectedFile || !title.trim()"
+              class="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-xs transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {{ uploading() ? 'Uploading...' : 'Publish & Transcode' }}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>

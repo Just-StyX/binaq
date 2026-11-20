@@ -1,0 +1,1435 @@
+use lapin::{Channel, Connection, ConnectionProperties};
+use sqlx::{FromRow, PgPool, postgres::PgPoolOptions};
+use tonic::{Request, Response, Status, transport::Server};
+use uuid::Uuid;
+
+mod telemetry;
+mod vault;
+
+pub mod binaq {
+    pub mod common {
+        pub mod v1 {
+            tonic::include_proto!("binaq.common.v1");
+        }
+    }
+    pub mod lms {
+        pub mod v1 {
+            tonic::include_proto!("binaq.lms.v1");
+        }
+    }
+}
+
+use binaq::lms::v1::lms_core_service_server::{LmsCoreService, LmsCoreServiceServer};
+use binaq::lms::v1::{
+    CourseResponse, EnrollmentSummary, GetCourseRequest, ListEnrollmentsRequest,
+    ListEnrollmentsResponse, ProgressResponse, UpdateProgressRequest,
+};
+
+use crate::binaq::lms::v1::{
+    AddLessonRequest, AddLessonResponse, AttachmentItem, CatalogCourseSummary, CourseGradebookResponse, CoursePerformanceItem, CreateCourseRequest, CreateCourseResponse, CreateLessonCommentRequest, DeleteEntityRequest, EnrollUserRequest, EnrollUserResponse, GetCourseGradebookRequest, GetLearnerPerformanceRequest, LearnerPerformanceResponse, Lesson, LessonCommentItem, LessonGradeItem, ListLessonCommentsRequest, ListLessonCommentsResponse, ListPublishedCoursesRequest, ListPublishedCoursesResponse, Module, MutateResponse, QuizOption, QuizQuestion, StudentGradebookRow, ToggleCommentResolvedRequest, UpdateCourseRequest, UpdateLessonRequest, UpdateModuleRequest,
+};
+
+#[derive(FromRow)]
+struct EnrollmentRow {
+    course_id: Uuid,
+    course_title: String,
+    status: String,
+    pct: f64,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct QuizOptionJson {
+    id: String,
+    text: String,
+    image_url: String,
+    is_correct: bool,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct QuizQuestionJson {
+    id: String,
+    prompt_markdown: String,
+    question_type: String,
+    image_url: String,
+    media_id: String,
+    options: Vec<QuizOptionJson>,
+    expected_answer: String,
+}
+
+pub struct LmsServiceImpl {
+    db: PgPool,
+    rmq_channel: Channel,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct AttachmentJson {
+    name: String,
+    file_type: String,
+    url: String,
+}
+
+#[derive(serde::Serialize)]
+struct CoursePublishedPayload {
+    tenant_id: Uuid,
+    course_id: Uuid,
+    title: String,
+    summary: Option<String>,
+}
+
+#[tonic::async_trait]
+impl LmsCoreService for LmsServiceImpl {
+    #[tracing::instrument(skip(self, request))]
+    async fn list_published_courses(
+        &self,
+        request: Request<ListPublishedCoursesRequest>,
+    ) -> Result<Response<ListPublishedCoursesResponse>, Status> {
+        crate::telemetry::attach_parent_trace(request.metadata());
+        let req = request.into_inner();
+        let ctx = req
+            .ctx
+            .ok_or_else(|| Status::invalid_argument("Missing RequestContext"))?;
+
+        let tenant_id = Uuid::parse_str(&ctx.tenant_id)
+            .map_err(|_| Status::invalid_argument("Invalid tenant_id"))?;
+        let user_id = Uuid::parse_str(&ctx.user_id)
+            .map_err(|_| Status::invalid_argument("Invalid user_id"))?;
+
+        let rows: Vec<(Uuid, String, Option<String>, Uuid, i64, i64, bool, f64)> = sqlx::query_as(
+            r#"
+            SELECT
+                c.id,
+                c.title,
+                c.description,
+                c.instructor_id,
+                COUNT(DISTINCT m.id) AS module_count,
+                COUNT(DISTINCT l.id) AS lesson_count,
+                (e.id IS NOT NULL) AS is_enrolled,
+                COALESCE(e.completion_pct::float8, 0.0) AS completion_percentage
+            FROM courses c
+            LEFT JOIN modules m ON m.course_id = c.id
+            LEFT JOIN lessons l ON l.module_id = m.id
+            LEFT JOIN enrollments e
+                ON e.course_id = c.id AND e.user_id = $2 AND e.tenant_id = $1
+            WHERE c.tenant_id = $1 AND c.is_published = TRUE
+            GROUP BY c.id, c.title, c.description, c.instructor_id, c.created_at, e.id, e.completion_pct
+            ORDER BY c.created_at DESC
+            "#,
+        )
+        .bind(tenant_id)
+        .bind(user_id)
+        .fetch_all(&self.db)
+        .await
+        .map_err(|e| Status::internal(e.to_string()))?;
+
+        let courses = rows
+            .into_iter()
+            .map(
+                |(id, title, description, instructor_id, mod_cnt, les_cnt, is_enrolled, pct)| {
+                    CatalogCourseSummary {
+                        id: id.to_string(),
+                        title,
+                        description: description.unwrap_or_default(),
+                        instructor_id: instructor_id.to_string(),
+                        module_count: mod_cnt as i32,
+                        lesson_count: les_cnt as i32,
+                        is_enrolled,
+                        completion_percentage: pct,
+                    }
+                },
+            )
+            .collect();
+
+        Ok(Response::new(ListPublishedCoursesResponse { courses }))
+    }
+
+    #[tracing::instrument(skip(self, request))]
+    async fn enroll_user(
+        &self,
+        request: Request<EnrollUserRequest>,
+    ) -> Result<Response<EnrollUserResponse>, Status> {
+        crate::telemetry::attach_parent_trace(request.metadata());
+        let req = request.into_inner();
+        let ctx = req
+            .ctx
+            .ok_or_else(|| Status::invalid_argument("Missing RequestContext"))?;
+
+        let tenant_id = Uuid::parse_str(&ctx.tenant_id)
+            .map_err(|_| Status::invalid_argument("Invalid tenant_id"))?;
+        let user_id = Uuid::parse_str(&ctx.user_id)
+            .map_err(|_| Status::invalid_argument("Invalid user_id"))?;
+        let course_id = Uuid::parse_str(&req.course_id)
+            .map_err(|_| Status::invalid_argument("Invalid course_id"))?;
+
+        let enrollment_id: Uuid = sqlx::query_scalar(
+            r#"
+            INSERT INTO enrollments (id, tenant_id, user_id, course_id, status, completion_pct)
+            VALUES ($1, $2, $3, $4, 'ACTIVE', 0.00)
+            ON CONFLICT (tenant_id, user_id, course_id)
+            DO UPDATE SET status = enrollments.status
+            RETURNING id
+            "#,
+        )
+        .bind(Uuid::new_v4())
+        .bind(tenant_id)
+        .bind(user_id)
+        .bind(course_id)
+        .fetch_one(&self.db)
+        .await
+        .map_err(|e| Status::internal(e.to_string()))?;
+
+        Ok(Response::new(EnrollUserResponse {
+            enrollment_id: enrollment_id.to_string(),
+            status: "ACTIVE".to_string(),
+        }))
+    }
+
+    #[tracing::instrument(skip(self, request))]
+    async fn update_lesson_progress(
+        &self,
+        request: Request<UpdateProgressRequest>,
+    ) -> Result<Response<ProgressResponse>, Status> {
+        crate::telemetry::attach_parent_trace(request.metadata());
+        let req = request.into_inner();
+        let ctx = req
+            .ctx
+            .ok_or_else(|| Status::invalid_argument("Missing RequestContext"))?;
+
+        let tenant_id = Uuid::parse_str(&ctx.tenant_id)
+            .map_err(|_| Status::invalid_argument("Invalid tenant_id"))?;
+        let user_id = Uuid::parse_str(&ctx.user_id)
+            .map_err(|_| Status::invalid_argument("Invalid user_id"))?;
+        let course_id = Uuid::parse_str(&req.course_id)
+            .map_err(|_| Status::invalid_argument("Invalid course_id"))?;
+        let lesson_id = Uuid::parse_str(&req.lesson_id)
+            .map_err(|_| Status::invalid_argument("Invalid lesson_id"))?;
+
+        // Auto-enroll learner if they mark a lesson complete from the catalog
+        let enrollment_id: Uuid = sqlx::query_scalar(
+            r#"
+            INSERT INTO enrollments (id, tenant_id, user_id, course_id, status, completion_pct)
+            VALUES ($1, $2, $3, $4, 'ACTIVE', 0.00)
+            ON CONFLICT (tenant_id, user_id, course_id)
+            DO UPDATE SET status = enrollments.status
+            RETURNING id
+            "#,
+        )
+        .bind(Uuid::new_v4())
+        .bind(tenant_id)
+        .bind(user_id)
+        .bind(course_id)
+        .fetch_one(&self.db)
+        .await
+        .map_err(|e| Status::internal(e.to_string()))?;
+
+        sqlx::query(
+             r#"
+             INSERT INTO lesson_progress (enrollment_id, lesson_id, is_completed, quiz_score, watch_time_seconds, updated_at)
+             VALUES ($1, $2, $3, $4, $5, NOW())
+             ON CONFLICT (enrollment_id, lesson_id)
+             DO UPDATE SET
+                 is_completed = CASE WHEN EXCLUDED.is_completed THEN TRUE ELSE lesson_progress.is_completed END,
+                 quiz_score = COALESCE(EXCLUDED.quiz_score, lesson_progress.quiz_score),
+                 watch_time_seconds = lesson_progress.watch_time_seconds + EXCLUDED.watch_time_seconds,
+                 updated_at = NOW()
+             "#,
+         )
+         .bind(enrollment_id)
+         .bind(lesson_id)
+         .bind(req.completed)
+         .bind(req.quiz_score)
+         .bind(req.watch_time_seconds.max(0))
+         .execute(&self.db)
+         .await
+         .map_err(|e| Status::internal(e.to_string()))?;
+
+        let (total_lessons, completed_lessons): (i64, i64) = sqlx::query_as(
+            r#"
+            SELECT
+                COUNT(l.id) AS total_lessons,
+                COUNT(lp.lesson_id) FILTER (WHERE lp.is_completed = TRUE) AS completed_lessons
+            FROM modules m
+            JOIN lessons l ON l.module_id = m.id
+            LEFT JOIN lesson_progress lp
+                ON lp.lesson_id = l.id AND lp.enrollment_id = $2
+            WHERE m.course_id = $1
+            "#,
+        )
+        .bind(course_id)
+        .bind(enrollment_id)
+        .fetch_one(&self.db)
+        .await
+        .map_err(|e| Status::internal(e.to_string()))?;
+
+        let pct = if total_lessons > 0 {
+            (completed_lessons as f64 / total_lessons as f64) * 100.0
+        } else {
+            0.0
+        };
+        let status = if pct >= 100.0 && total_lessons > 0 {
+            "COMPLETED"
+        } else {
+            "ACTIVE"
+        };
+
+        sqlx::query(
+            r#"
+            UPDATE enrollments
+            SET completion_pct = ROUND($1::numeric, 2),
+                status = $2,
+                completed_at = CASE WHEN $2 = 'COMPLETED' THEN NOW() ELSE NULL END
+            WHERE id = $3
+            "#,
+        )
+        .bind(pct)
+        .bind(status)
+        .bind(enrollment_id)
+        .execute(&self.db)
+        .await
+        .map_err(|e| Status::internal(e.to_string()))?;
+
+        Ok(Response::new(ProgressResponse {
+            success: true,
+            updated_course_percentage: pct,
+        }))
+    }
+
+    #[tracing::instrument(skip(self, request))]
+    async fn list_user_enrollments(
+        &self,
+        request: Request<ListEnrollmentsRequest>,
+    ) -> Result<Response<ListEnrollmentsResponse>, Status> {
+        crate::telemetry::attach_parent_trace(request.metadata());
+        let req = request.into_inner();
+        let ctx = req
+            .ctx
+            .ok_or_else(|| Status::invalid_argument("Missing RequestContext"))?;
+        let tenant_id = Uuid::parse_str(&ctx.tenant_id)
+            .map_err(|_| Status::invalid_argument("Invalid tenant_id"))?;
+        let user_id = Uuid::parse_str(&ctx.user_id)
+            .map_err(|_| Status::invalid_argument("Invalid user_id"))?;
+
+        let rows = sqlx::query_as::<_, EnrollmentRow>(
+            r#"
+            SELECT e.course_id, c.title AS course_title, e.status, e.completion_pct::float8 AS pct
+            FROM enrollments e
+            JOIN courses c ON e.course_id = c.id
+            WHERE e.tenant_id = $1 AND e.user_id = $2
+            "#,
+        )
+        .bind(tenant_id)
+        .bind(user_id)
+        .fetch_all(&self.db)
+        .await
+        .map_err(|e| Status::internal(e.to_string()))?;
+
+        let enrollments: Vec<EnrollmentSummary> = rows
+            .into_iter()
+            .map(|r| EnrollmentSummary {
+                course_id: r.course_id.to_string(),
+                course_title: r.course_title,
+                completion_percentage: r.pct,
+                status: r.status,
+                due_date_iso: String::new(),
+            })
+            .collect();
+
+        let total = enrollments.len() as i32;
+        Ok(Response::new(ListEnrollmentsResponse {
+            enrollments,
+            total_count: total,
+        }))
+    }
+
+    #[tracing::instrument(skip(self, request))]
+    async fn create_course(
+        &self,
+        request: Request<CreateCourseRequest>,
+    ) -> Result<Response<CreateCourseResponse>, Status> {
+        crate::telemetry::attach_parent_trace(request.metadata());
+        let req = request.into_inner();
+        let ctx = req
+            .ctx
+            .ok_or_else(|| Status::invalid_argument("Missing RequestContext"))?;
+
+        let tenant_id = Uuid::parse_str(&ctx.tenant_id)
+            .map_err(|_| Status::invalid_argument("Invalid tenant_id"))?;
+        let user_id = Uuid::parse_str(&ctx.user_id)
+            .map_err(|_| Status::invalid_argument("Invalid user_id"))?;
+
+        if req.title.trim().is_empty() {
+            return Err(Status::invalid_argument("Course title is required"));
+        }
+
+        let course_id = Uuid::new_v4();
+        let summary = if req.description.trim().is_empty() {
+            None
+        } else {
+            Some(req.description.trim().to_string())
+        };
+
+        sqlx::query(
+            r#"
+            INSERT INTO courses (id, tenant_id, title, description, status, instructor_id, is_published)
+            VALUES ($1, $2, $3, $4, 'PUBLISHED', $5, TRUE)
+            "#,
+        )
+        .bind(course_id)
+        .bind(tenant_id)
+        .bind(req.title.trim())
+        .bind(&summary)
+        .bind(user_id)
+        .execute(&self.db)
+        .await
+        .map_err(|e| Status::internal(e.to_string()))?;
+
+        if req.auto_enroll_creator {
+            let _ = sqlx::query(
+                r#"
+                INSERT INTO enrollments (id, tenant_id, user_id, course_id, status, completion_pct)
+                VALUES ($1, $2, $3, $4, 'ACTIVE', 0.00)
+                ON CONFLICT (tenant_id, user_id, course_id) DO NOTHING
+                "#,
+            )
+            .bind(Uuid::new_v4())
+            .bind(tenant_id)
+            .bind(user_id)
+            .bind(course_id)
+            .execute(&self.db)
+            .await;
+        }
+
+        let payload = serde_json::to_vec(&CoursePublishedPayload {
+            tenant_id,
+            course_id,
+            title: req.title.trim().to_string(),
+            summary,
+        })
+        .unwrap_or_default();
+
+        let _ = self
+            .rmq_channel
+            .basic_publish(
+                "binaq.events".into(),
+                "course.published".into(),
+                lapin::options::BasicPublishOptions::default(),
+                &payload,
+                lapin::BasicProperties::default().with_content_type("application/json".into()),
+            )
+            .await;
+
+        Ok(Response::new(CreateCourseResponse {
+            course_id: course_id.to_string(),
+            status: "PUBLISHED".to_string(),
+        }))
+    }
+
+    #[tracing::instrument(skip(self, request))]
+    async fn add_lesson(
+        &self,
+        request: Request<AddLessonRequest>,
+    ) -> Result<Response<AddLessonResponse>, Status> {
+        crate::telemetry::attach_parent_trace(request.metadata());
+        let req = request.into_inner();
+        let _ctx = req
+            .ctx
+            .ok_or_else(|| Status::invalid_argument("Missing RequestContext"))?;
+
+        let course_id = Uuid::parse_str(&req.course_id)
+            .map_err(|_| Status::invalid_argument("Invalid course_id"))?;
+
+        if req.title.trim().is_empty() {
+            return Err(Status::invalid_argument("Lesson title is required"));
+        }
+
+        let module_title = if req.module_title.trim().is_empty() {
+            "Module 1: Core Concepts".to_string()
+        } else {
+            req.module_title.trim().to_string()
+        };
+
+        // Find existing module by title in this course or create a new one
+        let existing_module_id: Option<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM modules WHERE course_id = $1 AND LOWER(title) = LOWER($2) LIMIT 1",
+        )
+        .bind(course_id)
+        .bind(&module_title)
+        .fetch_optional(&self.db)
+        .await
+        .map_err(|e| Status::internal(e.to_string()))?;
+
+        let module_id = match existing_module_id {
+            Some(id) => id,
+            None => {
+                let next_mod_idx: i32 = sqlx::query_scalar(
+                    "SELECT COALESCE(MAX(order_index) + 1, 0) FROM modules WHERE course_id = $1",
+                )
+                .bind(course_id)
+                .fetch_one(&self.db)
+                .await
+                .map_err(|e| Status::internal(e.to_string()))?;
+
+                let new_mod_id = Uuid::new_v4();
+                sqlx::query(
+                    "INSERT INTO modules (id, course_id, title, order_index) VALUES ($1, $2, $3, $4)",
+                )
+                .bind(new_mod_id)
+                .bind(course_id)
+                .bind(&module_title)
+                .bind(next_mod_idx)
+                .execute(&self.db)
+                .await
+                .map_err(|e| Status::internal(e.to_string()))?;
+                new_mod_id
+            }
+        };
+
+        let next_lesson_idx: i32 = sqlx::query_scalar(
+            "SELECT COALESCE(MAX(order_index) + 1, 0) FROM lessons WHERE module_id = $1",
+        )
+        .bind(module_id)
+        .fetch_one(&self.db)
+        .await
+        .map_err(|e| Status::internal(e.to_string()))?;
+
+        let media_uuid = if req.media_id.trim().is_empty() {
+            None
+        } else {
+            Some(
+                Uuid::parse_str(req.media_id.trim())
+                    .map_err(|_| Status::invalid_argument("Invalid media_id UUID"))?,
+            )
+        };
+
+        let content_type = if !req.content_type.trim().is_empty() {
+            req.content_type.trim().to_uppercase()
+        } else if !req.quiz_questions.is_empty() {
+            "QUIZ".to_string()
+        } else if media_uuid.is_some() {
+            "VIDEO".to_string()
+        } else {
+            "ARTICLE".to_string()
+        };
+
+        let quiz_vec: Vec<QuizQuestionJson> = req
+            .quiz_questions
+            .into_iter()
+            .map(|q| QuizQuestionJson {
+                id: q.id,
+                prompt_markdown: q.prompt_markdown,
+                question_type: q.question_type,
+                image_url: q.image_url,
+                media_id: q.media_id,
+                options: q
+                    .options
+                    .into_iter()
+                    .map(|o| QuizOptionJson {
+                        id: o.id,
+                        text: o.text,
+                        image_url: o.image_url,
+                        is_correct: o.is_correct,
+                    })
+                    .collect(),
+                expected_answer: q.expected_answer,
+            })
+            .collect();
+        let quiz_json =
+            serde_json::to_value(&quiz_vec).map_err(|e| Status::internal(e.to_string()))?;
+
+        let attachments_vec: Vec<AttachmentJson> = req
+            .attachments
+            .into_iter()
+            .map(|a| AttachmentJson {
+                name: a.name,
+                file_type: a.file_type,
+                url: a.url,
+            })
+            .collect();
+        let attachments_json =
+            serde_json::to_value(&attachments_vec).map_err(|e| Status::internal(e.to_string()))?;
+
+        let lesson_id = Uuid::new_v4();
+        sqlx::query(
+            r#"
+            INSERT INTO lessons (id, module_id, title, content_type, media_id, order_index, content_markdown, attachments, quiz_data)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+            "#,
+        )
+        .bind(lesson_id)
+        .bind(module_id)
+        .bind(req.title.trim())
+        .bind(content_type)
+        .bind(media_uuid)
+        .bind(next_lesson_idx)
+        .bind(req.content_markdown)
+        .bind(attachments_json)
+        .bind(quiz_json)
+        .execute(&self.db)
+        .await
+        .map_err(|e| Status::internal(e.to_string()))?;
+
+        Ok(Response::new(AddLessonResponse {
+            module_id: module_id.to_string(),
+            lesson_id: lesson_id.to_string(),
+        }))
+    }
+
+    #[tracing::instrument(skip(self, request))]
+    async fn get_course_details(
+        &self,
+        request: Request<GetCourseRequest>,
+    ) -> Result<Response<CourseResponse>, Status> {
+        crate::telemetry::attach_parent_trace(request.metadata());
+        let req = request.into_inner();
+        let ctx = req
+            .ctx
+            .ok_or_else(|| Status::invalid_argument("Missing RequestContext"))?;
+
+        let tenant_id = Uuid::parse_str(&ctx.tenant_id)
+            .map_err(|_| Status::invalid_argument("Invalid tenant_id"))?;
+        let user_id = Uuid::parse_str(&ctx.user_id)
+            .map_err(|_| Status::invalid_argument("Invalid user_id"))?;
+        let course_id = Uuid::parse_str(&req.course_id)
+            .map_err(|_| Status::invalid_argument("Invalid course_id"))?;
+
+        let course_row: Option<(String, Option<String>, Uuid)> = sqlx::query_as(
+            "SELECT title, description, instructor_id FROM courses WHERE id = $1 AND tenant_id = $2",
+        )
+        .bind(course_id)
+        .bind(tenant_id)
+        .fetch_optional(&self.db)
+        .await
+        .map_err(|e| Status::internal(e.to_string()))?;
+
+        let (title, description, instructor_id) =
+            course_row.ok_or_else(|| Status::not_found("Course not found"))?;
+
+        let module_rows: Vec<(Uuid, String, i32)> = sqlx::query_as(
+            "SELECT id, title, order_index FROM modules WHERE course_id = $1 ORDER BY order_index ASC",
+        )
+        .bind(course_id)
+        .fetch_all(&self.db)
+        .await
+        .map_err(|e| Status::internal(e.to_string()))?;
+
+        let mut modules = Vec::with_capacity(module_rows.len());
+
+        for (mod_id, mod_title, mod_order) in module_rows {
+            let lesson_rows: Vec<(
+                Uuid,
+                String,
+                String,
+                Option<Uuid>,
+                i32,
+                String,
+                serde_json::Value,
+                bool,
+                serde_json::Value,
+                Option<f64>,
+            )> = sqlx::query_as(
+                r#"
+                SELECT
+                    l.id,
+                    l.title,
+                    l.content_type,
+                    l.media_id,
+                    l.order_index,
+                    l.content_markdown,
+                    l.attachments,
+                    COALESCE(lp.is_completed, FALSE) AS is_completed,
+                    l.quiz_data,
+                    lp.quiz_score::float8
+                FROM lessons l
+                LEFT JOIN enrollments e
+                    ON e.course_id = $2 AND e.user_id = $3 AND e.tenant_id = $4
+                LEFT JOIN lesson_progress lp
+                    ON lp.enrollment_id = e.id AND lp.lesson_id = l.id
+                WHERE l.module_id = $1
+                ORDER BY l.order_index ASC
+                "#,
+            )
+            .bind(mod_id)
+            .bind(course_id)
+            .bind(user_id)
+            .bind(tenant_id)
+            .fetch_all(&self.db)
+            .await
+            .map_err(|e| Status::internal(e.to_string()))?;
+
+            let mut lessons = Vec::with_capacity(lesson_rows.len());
+            for (
+                l_id,
+                l_title,
+                l_type,
+                l_media,
+                l_order,
+                l_md,
+                l_att_val,
+                l_done,
+                l_quiz_val,
+                l_quiz_score,
+            ) in lesson_rows
+            {
+                let parsed_atts: Vec<AttachmentJson> =
+                    serde_json::from_value(l_att_val).unwrap_or_default();
+                let proto_atts = parsed_atts
+                    .into_iter()
+                    .map(|a| AttachmentItem {
+                        name: a.name,
+                        file_type: a.file_type,
+                        url: a.url,
+                    })
+                    .collect();
+
+                let parsed_quiz: Vec<QuizQuestionJson> =
+                    serde_json::from_value(l_quiz_val).unwrap_or_default();
+                let proto_quiz = parsed_quiz
+                    .into_iter()
+                    .map(|q| QuizQuestion {
+                        id: q.id,
+                        prompt_markdown: q.prompt_markdown,
+                        question_type: q.question_type,
+                        image_url: q.image_url,
+                        media_id: q.media_id,
+                        options: q
+                            .options
+                            .into_iter()
+                            .map(|o| QuizOption {
+                                id: o.id,
+                                text: o.text,
+                                image_url: o.image_url,
+                                is_correct: o.is_correct,
+                            })
+                            .collect(),
+                        expected_answer: q.expected_answer,
+                    })
+                    .collect();
+
+                lessons.push(Lesson {
+                    id: l_id.to_string(),
+                    title: l_title,
+                    content_type: l_type,
+                    media_id: l_media.map(|u| u.to_string()).unwrap_or_default(),
+                    order_index: l_order,
+                    is_completed: l_done,
+                    content_markdown: l_md,
+                    attachments: proto_atts,
+                    quiz_questions: proto_quiz,
+                    quiz_score: l_quiz_score,
+                });
+            }
+
+            modules.push(Module {
+                id: mod_id.to_string(),
+                title: mod_title,
+                order_index: mod_order,
+                lessons,
+            });
+        }
+
+        Ok(Response::new(CourseResponse {
+            id: course_id.to_string(),
+            title,
+            description: description.unwrap_or_default(),
+            instructor_id: instructor_id.to_string(),
+            modules,
+        }))
+    }
+
+    #[tracing::instrument(skip(self, request))]
+    async fn update_course(
+        &self,
+        request: Request<UpdateCourseRequest>,
+    ) -> Result<Response<MutateResponse>, Status> {
+        crate::telemetry::attach_parent_trace(request.metadata());
+        let req = request.into_inner();
+        let course_id = Uuid::parse_str(&req.course_id)
+            .map_err(|_| Status::invalid_argument("Invalid course_id"))?;
+        sqlx::query(
+            "UPDATE courses SET title = $1, description = $2, updated_at = NOW() WHERE id = $3",
+        )
+        .bind(req.title.trim())
+        .bind(req.description.trim())
+        .bind(course_id)
+        .execute(&self.db)
+        .await
+        .map_err(|e| Status::internal(e.to_string()))?;
+        Ok(Response::new(MutateResponse { success: true }))
+    }
+
+    #[tracing::instrument(skip(self, request))]
+    async fn delete_course(
+        &self,
+        request: Request<DeleteEntityRequest>,
+    ) -> Result<Response<MutateResponse>, Status> {
+        crate::telemetry::attach_parent_trace(request.metadata());
+        let req = request.into_inner();
+        let course_id =
+            Uuid::parse_str(&req.id).map_err(|_| Status::invalid_argument("Invalid course_id"))?;
+        sqlx::query("DELETE FROM courses WHERE id = $1")
+            .bind(course_id)
+            .execute(&self.db)
+            .await
+            .map_err(|e| Status::internal(e.to_string()))?;
+        Ok(Response::new(MutateResponse { success: true }))
+    }
+
+    #[tracing::instrument(skip(self, request))]
+    async fn update_module(
+        &self,
+        request: Request<UpdateModuleRequest>,
+    ) -> Result<Response<MutateResponse>, Status> {
+        crate::telemetry::attach_parent_trace(request.metadata());
+        let req = request.into_inner();
+        let module_id = Uuid::parse_str(&req.module_id)
+            .map_err(|_| Status::invalid_argument("Invalid module_id"))?;
+        sqlx::query("UPDATE modules SET title = $1 WHERE id = $2")
+            .bind(req.title.trim())
+            .bind(module_id)
+            .execute(&self.db)
+            .await
+            .map_err(|e| Status::internal(e.to_string()))?;
+        Ok(Response::new(MutateResponse { success: true }))
+    }
+
+    #[tracing::instrument(skip(self, request))]
+    async fn delete_module(
+        &self,
+        request: Request<DeleteEntityRequest>,
+    ) -> Result<Response<MutateResponse>, Status> {
+        crate::telemetry::attach_parent_trace(request.metadata());
+        let req = request.into_inner();
+        let module_id =
+            Uuid::parse_str(&req.id).map_err(|_| Status::invalid_argument("Invalid module_id"))?;
+        sqlx::query("DELETE FROM modules WHERE id = $1")
+            .bind(module_id)
+            .execute(&self.db)
+            .await
+            .map_err(|e| Status::internal(e.to_string()))?;
+        Ok(Response::new(MutateResponse { success: true }))
+    }
+
+    #[tracing::instrument(skip(self, request))]
+    async fn delete_lesson(
+        &self,
+        request: Request<DeleteEntityRequest>,
+    ) -> Result<Response<MutateResponse>, Status> {
+        crate::telemetry::attach_parent_trace(request.metadata());
+        let req = request.into_inner();
+        let lesson_id =
+            Uuid::parse_str(&req.id).map_err(|_| Status::invalid_argument("Invalid lesson_id"))?;
+        sqlx::query("DELETE FROM lessons WHERE id = $1")
+            .bind(lesson_id)
+            .execute(&self.db)
+            .await
+            .map_err(|e| Status::internal(e.to_string()))?;
+        Ok(Response::new(MutateResponse { success: true }))
+    }
+
+    #[tracing::instrument(skip(self, request))]
+    async fn update_lesson(
+        &self,
+        request: Request<UpdateLessonRequest>,
+    ) -> Result<Response<MutateResponse>, Status> {
+        crate::telemetry::attach_parent_trace(request.metadata());
+        let req = request.into_inner();
+        let _ctx = req
+            .ctx
+            .ok_or_else(|| Status::invalid_argument("Missing RequestContext"))?;
+
+        let lesson_id = Uuid::parse_str(&req.lesson_id)
+            .map_err(|_| Status::invalid_argument("Invalid lesson_id"))?;
+
+        if req.title.trim().is_empty() {
+            return Err(Status::invalid_argument("Lesson title is required"));
+        }
+
+        let media_uuid = if req.media_id.trim().is_empty() {
+            None
+        } else {
+            Some(
+                Uuid::parse_str(req.media_id.trim())
+                    .map_err(|_| Status::invalid_argument("Invalid media_id UUID"))?,
+            )
+        };
+
+        let content_type = if !req.content_type.trim().is_empty() {
+            req.content_type.trim().to_uppercase()
+        } else if !req.quiz_questions.is_empty() {
+            "QUIZ".to_string()
+        } else if media_uuid.is_some() {
+            "VIDEO".to_string()
+        } else {
+            "ARTICLE".to_string()
+        };
+
+        let attachments_vec: Vec<AttachmentJson> = req
+            .attachments
+            .into_iter()
+            .map(|a| AttachmentJson {
+                name: a.name,
+                file_type: a.file_type,
+                url: a.url,
+            })
+            .collect();
+        let attachments_json = serde_json::to_value(&attachments_vec)
+            .map_err(|e| Status::internal(e.to_string()))?;
+
+        let quiz_vec: Vec<QuizQuestionJson> = req
+            .quiz_questions
+            .into_iter()
+            .map(|q| QuizQuestionJson {
+                id: q.id,
+                prompt_markdown: q.prompt_markdown,
+                question_type: q.question_type,
+                image_url: q.image_url,
+                media_id: q.media_id,
+                options: q
+                    .options
+                    .into_iter()
+                    .map(|o| QuizOptionJson {
+                        id: o.id,
+                        text: o.text,
+                        image_url: o.image_url,
+                        is_correct: o.is_correct,
+                    })
+                    .collect(),
+                expected_answer: q.expected_answer,
+            })
+            .collect();
+        let quiz_json = serde_json::to_value(&quiz_vec)
+            .map_err(|e| Status::internal(e.to_string()))?;
+
+        sqlx::query(
+            r#"
+            UPDATE lessons
+            SET title = $1,
+                content_type = $2,
+                media_id = $3,
+                content_markdown = $4,
+                attachments = $5,
+                quiz_data = $6
+            WHERE id = $7
+            "#,
+        )
+        .bind(req.title.trim())
+        .bind(content_type)
+        .bind(media_uuid)
+        .bind(req.content_markdown)
+        .bind(attachments_json)
+        .bind(quiz_json)
+        .bind(lesson_id)
+        .execute(&self.db)
+        .await
+        .map_err(|e| Status::internal(e.to_string()))?;
+
+        Ok(Response::new(MutateResponse { success: true }))
+    }
+
+    #[tracing::instrument(skip(self, request))]
+    async fn get_course_gradebook(
+        &self,
+        request: Request<GetCourseGradebookRequest>,
+    ) -> Result<Response<CourseGradebookResponse>, Status> {
+        crate::telemetry::attach_parent_trace(request.metadata());
+        let req = request.into_inner();
+        let ctx = req
+            .ctx
+            .ok_or_else(|| Status::invalid_argument("Missing RequestContext"))?;
+
+        let tenant_id = Uuid::parse_str(&ctx.tenant_id)
+            .map_err(|_| Status::invalid_argument("Invalid tenant_id"))?;
+        let course_id = Uuid::parse_str(&req.course_id)
+            .map_err(|_| Status::invalid_argument("Invalid course_id"))?;
+
+        let course_title: String = sqlx::query_scalar(
+            "SELECT title FROM courses WHERE id = $1 AND tenant_id = $2",
+        )
+        .bind(course_id)
+        .bind(tenant_id)
+        .fetch_optional(&self.db)
+        .await
+        .map_err(|e| Status::internal(e.to_string()))?
+        .ok_or_else(|| Status::not_found("Course not found"))?;
+
+        // Fetch ordered lessons in this course
+        let lessons = sqlx::query_as::<_, (Uuid, String, String)>(
+            r#"
+            SELECT l.id, l.title, l.content_type
+            FROM lessons l
+            JOIN modules m ON l.module_id = m.id
+            WHERE m.course_id = $1
+            ORDER BY m.order_index ASC, l.order_index ASC
+            "#,
+        )
+        .bind(course_id)
+        .fetch_all(&self.db)
+        .await
+        .map_err(|e| Status::internal(e.to_string()))?;
+
+        let total_lessons = lessons.len() as i32;
+
+        // Fetch all enrollments for this course
+        let enrollments = sqlx::query_as::<_, (Uuid, Uuid, String, f64, String, Option<String>)>(
+            r#"
+            SELECT
+                id,
+                user_id,
+                status,
+                completion_pct::float8,
+                to_char(enrolled_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+                to_char(completed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
+            FROM enrollments
+            WHERE course_id = $1 AND tenant_id = $2
+            ORDER BY enrolled_at DESC
+            "#,
+        )
+        .bind(course_id)
+        .bind(tenant_id)
+        .fetch_all(&self.db)
+        .await
+        .map_err(|e| Status::internal(e.to_string()))?;
+
+        let mut student_rows = Vec::with_capacity(enrollments.len());
+        let mut completion_sum = 0.0_f64;
+        let mut all_quiz_scores = Vec::new();
+
+        for (enrollment_id, user_id, status, completion_pct, enrolled_at, completed_at) in enrollments {
+            completion_sum += completion_pct;
+
+            let progress_rows = sqlx::query_as::<_, (Uuid, bool, Option<f64>, i32)>(
+                r#"
+                SELECT lesson_id, is_completed, quiz_score, watch_time_seconds
+                FROM lesson_progress
+                WHERE enrollment_id = $1
+                "#,
+            )
+            .bind(enrollment_id)
+            .fetch_all(&self.db)
+            .await
+            .map_err(|e| Status::internal(e.to_string()))?;
+
+            let mut progress_map = std::collections::HashMap::new();
+            for (lid, completed, score, watch_sec) in progress_rows {
+                progress_map.insert(lid, (completed, score, watch_sec));
+            }
+
+            let mut lesson_grades = Vec::with_capacity(lessons.len());
+            let mut completed_count = 0_i32;
+            let mut total_watch_sec = 0_i32;
+            let mut student_quiz_scores = Vec::new();
+
+            for (lid, ltitle, ltype) in &lessons {
+                let (is_completed, quiz_score, watch_sec) = progress_map
+                    .get(lid)
+                    .cloned()
+                    .unwrap_or((false, None, 0));
+
+                if is_completed {
+                    completed_count += 1;
+                }
+                total_watch_sec += watch_sec;
+                if let Some(s) = quiz_score {
+                    student_quiz_scores.push(s);
+                    all_quiz_scores.push(s);
+                }
+
+                lesson_grades.push(LessonGradeItem {
+                    lesson_id: lid.to_string(),
+                    lesson_title: ltitle.clone(),
+                    content_type: ltype.clone(),
+                    is_completed,
+                    quiz_score,
+                    watch_time_seconds: watch_sec,
+                });
+            }
+
+            let avg_student_quiz = if student_quiz_scores.is_empty() {
+                None
+            } else {
+                let sum: f64 = student_quiz_scores.iter().sum();
+                Some((sum / student_quiz_scores.len() as f64 * 10.0).round() / 10.0)
+            };
+
+            student_rows.push(StudentGradebookRow {
+                user_id: user_id.to_string(),
+                status,
+                completion_pct,
+                completed_lessons: completed_count,
+                total_lessons,
+                average_quiz_score: avg_student_quiz,
+                total_watch_time_seconds: total_watch_sec,
+                enrolled_at,
+                completed_at: completed_at.unwrap_or_default(),
+                lesson_grades,
+            });
+        }
+
+        let total_enrolled = student_rows.len() as i32;
+        let average_completion_pct = if total_enrolled == 0 {
+            0.0
+        } else {
+            (completion_sum / total_enrolled as f64 * 10.0).round() / 10.0
+        };
+        let average_quiz_score = if all_quiz_scores.is_empty() {
+            None
+        } else {
+            let sum: f64 = all_quiz_scores.iter().sum();
+            Some((sum / all_quiz_scores.len() as f64 * 10.0).round() / 10.0)
+        };
+
+        Ok(Response::new(CourseGradebookResponse {
+            course_id: course_id.to_string(),
+            course_title,
+            total_enrolled,
+            average_completion_pct,
+            average_quiz_score,
+            students: student_rows,
+        }))
+    }
+
+        #[tracing::instrument(skip(self, request))]
+    async fn list_lesson_comments(
+        &self,
+        request: Request<ListLessonCommentsRequest>,
+    ) -> Result<Response<ListLessonCommentsResponse>, Status> {
+        crate::telemetry::attach_parent_trace(request.metadata());
+        let req = request.into_inner();
+        let ctx = req
+            .ctx
+            .ok_or_else(|| Status::invalid_argument("Missing RequestContext"))?;
+
+        let tenant_id = Uuid::parse_str(&ctx.tenant_id)
+            .map_err(|_| Status::invalid_argument("Invalid tenant_id"))?;
+        let lesson_id = Uuid::parse_str(&req.lesson_id)
+            .map_err(|_| Status::invalid_argument("Invalid lesson_id"))?;
+
+        let rows = sqlx::query_as::<_, (Uuid, Option<Uuid>, Uuid, String, String, String, bool, String)>(
+            r#"
+            SELECT
+                id,
+                parent_id,
+                user_id,
+                author_name,
+                author_role,
+                body,
+                is_resolved,
+                to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
+            FROM lesson_comments
+            WHERE lesson_id = $1 AND tenant_id = $2
+            ORDER BY created_at ASC
+            "#,
+        )
+        .bind(lesson_id)
+        .bind(tenant_id)
+        .fetch_all(&self.db)
+        .await
+        .map_err(|e| Status::internal(e.to_string()))?;
+
+        let comments = rows
+            .into_iter()
+            .map(|(id, parent_id, user_id, author_name, author_role, body, is_resolved, created_at)| {
+                LessonCommentItem {
+                    id: id.to_string(),
+                    lesson_id: lesson_id.to_string(),
+                    parent_id: parent_id.map(|p| p.to_string()).unwrap_or_default(),
+                    user_id: user_id.to_string(),
+                    author_name,
+                    author_role,
+                    body,
+                    is_resolved,
+                    created_at,
+                }
+            })
+            .collect();
+
+        Ok(Response::new(ListLessonCommentsResponse { comments }))
+    }
+
+    #[tracing::instrument(skip(self, request))]
+    async fn create_lesson_comment(
+        &self,
+        request: Request<CreateLessonCommentRequest>,
+    ) -> Result<Response<LessonCommentItem>, Status> {
+        crate::telemetry::attach_parent_trace(request.metadata());
+        let req = request.into_inner();
+        let ctx = req
+            .ctx
+            .ok_or_else(|| Status::invalid_argument("Missing RequestContext"))?;
+
+        let tenant_id = Uuid::parse_str(&ctx.tenant_id)
+            .map_err(|_| Status::invalid_argument("Invalid tenant_id"))?;
+        let user_id = Uuid::parse_str(&ctx.user_id)
+            .map_err(|_| Status::invalid_argument("Invalid user_id"))?;
+        let lesson_id = Uuid::parse_str(&req.lesson_id)
+            .map_err(|_| Status::invalid_argument("Invalid lesson_id"))?;
+
+        let parent_uuid = if req.parent_id.trim().is_empty() {
+            None
+        } else {
+            Some(
+                Uuid::parse_str(req.parent_id.trim())
+                    .map_err(|_| Status::invalid_argument("Invalid parent_id"))?,
+            )
+        };
+
+        if req.body.trim().is_empty() {
+            return Err(Status::invalid_argument("Comment body is required"));
+        }
+
+        let new_id = Uuid::new_v4();
+        let author_name = if req.author_name.trim().is_empty() {
+            "Learner".to_string()
+        } else {
+            req.author_name.trim().to_string()
+        };
+        let author_role = if req.author_role.trim().is_empty() {
+            "STUDENT".to_string()
+        } else {
+            req.author_role.trim().to_uppercase()
+        };
+
+        let created_at: String = sqlx::query_scalar(
+            r#"
+            INSERT INTO lesson_comments (id, tenant_id, lesson_id, parent_id, user_id, author_name, author_role, body)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+            RETURNING to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
+            "#,
+        )
+        .bind(new_id)
+        .bind(tenant_id)
+        .bind(lesson_id)
+        .bind(parent_uuid)
+        .bind(user_id)
+        .bind(&author_name)
+        .bind(&author_role)
+        .bind(req.body.trim())
+        .fetch_one(&self.db)
+        .await
+        .map_err(|e| Status::internal(e.to_string()))?;
+
+        Ok(Response::new(LessonCommentItem {
+            id: new_id.to_string(),
+            lesson_id: lesson_id.to_string(),
+            parent_id: parent_uuid.map(|p| p.to_string()).unwrap_or_default(),
+            user_id: user_id.to_string(),
+            author_name,
+            author_role,
+            body: req.body.trim().to_string(),
+            is_resolved: false,
+            created_at,
+        }))
+    }
+
+    #[tracing::instrument(skip(self, request))]
+    async fn toggle_comment_resolved(
+        &self,
+        request: Request<ToggleCommentResolvedRequest>,
+    ) -> Result<Response<MutateResponse>, Status> {
+        crate::telemetry::attach_parent_trace(request.metadata());
+        let req = request.into_inner();
+        let _ctx = req
+            .ctx
+            .ok_or_else(|| Status::invalid_argument("Missing RequestContext"))?;
+        let comment_id = Uuid::parse_str(&req.comment_id)
+            .map_err(|_| Status::invalid_argument("Invalid comment_id"))?;
+
+        sqlx::query("UPDATE lesson_comments SET is_resolved = $1 WHERE id = $2")
+            .bind(req.is_resolved)
+            .bind(comment_id)
+            .execute(&self.db)
+            .await
+            .map_err(|e| Status::internal(e.to_string()))?;
+
+        Ok(Response::new(MutateResponse { success: true }))
+    }
+
+    #[tracing::instrument(skip(self, request))]
+    async fn delete_lesson_comment(
+        &self,
+        request: Request<DeleteEntityRequest>,
+    ) -> Result<Response<MutateResponse>, Status> {
+        crate::telemetry::attach_parent_trace(request.metadata());
+        let req = request.into_inner();
+        let _ctx = req
+            .ctx
+            .ok_or_else(|| Status::invalid_argument("Missing RequestContext"))?;
+        let comment_id = Uuid::parse_str(&req.id)
+            .map_err(|_| Status::invalid_argument("Invalid comment_id"))?;
+
+        sqlx::query("DELETE FROM lesson_comments WHERE id = $1")
+            .bind(comment_id)
+            .execute(&self.db)
+            .await
+            .map_err(|e| Status::internal(e.to_string()))?;
+
+        Ok(Response::new(MutateResponse { success: true }))
+    }
+
+    #[tracing::instrument(skip(self, request))]
+    async fn get_learner_performance(
+        &self,
+        request: Request<GetLearnerPerformanceRequest>,
+    ) -> Result<Response<LearnerPerformanceResponse>, Status> {
+        crate::telemetry::attach_parent_trace(request.metadata());
+        let req = request.into_inner();
+        let ctx = req
+            .ctx
+            .ok_or_else(|| Status::invalid_argument("Missing RequestContext"))?;
+
+        let tenant_id = Uuid::parse_str(&ctx.tenant_id)
+            .map_err(|_| Status::invalid_argument("Invalid tenant_id"))?;
+        let user_id = Uuid::parse_str(&ctx.user_id)
+            .map_err(|_| Status::invalid_argument("Invalid user_id"))?;
+
+        let enrollments = sqlx::query_as::<_, (Uuid, Uuid, String, String, f64, String, Option<String>)>(
+            r#"
+            SELECT
+                e.id,
+                e.course_id,
+                c.title,
+                e.status,
+                e.completion_pct::float8,
+                to_char(e.enrolled_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+                to_char(e.completed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
+            FROM enrollments e
+            JOIN courses c ON e.course_id = c.id
+            WHERE e.tenant_id = $1 AND e.user_id = $2
+            ORDER BY e.enrolled_at DESC
+            "#,
+        )
+        .bind(tenant_id)
+        .bind(user_id)
+        .fetch_all(&self.db)
+        .await
+        .map_err(|e| Status::internal(e.to_string()))?;
+
+        let mut course_items = Vec::with_capacity(enrollments.len());
+        let mut completed_courses = 0_i32;
+        let mut completion_sum = 0.0_f64;
+        let mut all_quiz_scores = Vec::new();
+        let mut total_watch_seconds = 0_i32;
+
+        for (enrollment_id, course_id, course_title, status, completion_pct, enrolled_at, completed_at) in enrollments {
+            if completion_pct >= 100.0 || status == "COMPLETED" {
+                completed_courses += 1;
+            }
+            completion_sum += completion_pct;
+
+            let total_lessons: i64 = sqlx::query_scalar(
+                r#"
+                SELECT COUNT(l.id)
+                FROM lessons l
+                JOIN modules m ON l.module_id = m.id
+                WHERE m.course_id = $1
+                "#,
+            )
+            .bind(course_id)
+            .fetch_one(&self.db)
+            .await
+            .map_err(|e| Status::internal(e.to_string()))?;
+
+            let progress_rows = sqlx::query_as::<_, (bool, Option<f64>, i32)>(
+                r#"
+                SELECT is_completed, quiz_score, watch_time_seconds
+                FROM lesson_progress
+                WHERE enrollment_id = $1
+                "#,
+            )
+            .bind(enrollment_id)
+            .fetch_all(&self.db)
+            .await
+            .map_err(|e| Status::internal(e.to_string()))?;
+
+            let mut completed_lessons = 0_i32;
+            let mut course_watch_sec = 0_i32;
+            let mut course_quiz_scores = Vec::new();
+
+            for (is_done, q_score, watch_sec) in progress_rows {
+                if is_done {
+                    completed_lessons += 1;
+                }
+                course_watch_sec += watch_sec;
+                if let Some(s) = q_score {
+                    course_quiz_scores.push(s);
+                    all_quiz_scores.push(s);
+                }
+            }
+
+            total_watch_seconds += course_watch_sec;
+
+            let avg_course_quiz = if course_quiz_scores.is_empty() {
+                None
+            } else {
+                let sum: f64 = course_quiz_scores.iter().sum();
+                Some((sum / course_quiz_scores.len() as f64 * 10.0).round() / 10.0)
+            };
+
+            course_items.push(CoursePerformanceItem {
+                course_id: course_id.to_string(),
+                course_title,
+                status,
+                completion_pct,
+                completed_lessons,
+                total_lessons: total_lessons as i32,
+                average_quiz_score: avg_course_quiz,
+                watch_time_seconds: course_watch_sec,
+                enrolled_at,
+                completed_at: completed_at.unwrap_or_default(),
+            });
+        }
+
+        let total_enrolled_courses = course_items.len() as i32;
+        let overall_completion_pct = if total_enrolled_courses == 0 {
+            0.0
+        } else {
+            (completion_sum / total_enrolled_courses as f64 * 10.0).round() / 10.0
+        };
+
+        let total_quizzes_taken = all_quiz_scores.len() as i32;
+        let overall_quiz_average = if all_quiz_scores.is_empty() {
+            None
+        } else {
+            let sum: f64 = all_quiz_scores.iter().sum();
+            Some((sum / all_quiz_scores.len() as f64 * 10.0).round() / 10.0)
+        };
+
+        Ok(Response::new(LearnerPerformanceResponse {
+            total_enrolled_courses,
+            completed_courses,
+            overall_completion_pct,
+            overall_quiz_average,
+            total_watch_time_seconds: total_watch_seconds,
+            total_quizzes_taken,
+            courses: course_items,
+        }))
+    }
+
+}
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let tracer_provider = telemetry::init_tracer("lms-core-service")?;
+
+    let secrets = vault::load_secrets("lms-core").await?;
+
+    let db = PgPoolOptions::new()
+        .max_connections(10)
+        .connect(&secrets.database_url)
+        .await?;
+
+    let rmq_conn =
+        Connection::connect(&secrets.rabbitmq_url, ConnectionProperties::default()).await?;
+    let rmq_channel = rmq_conn.create_channel().await?;
+
+    let addr = "0.0.0.0:50051".parse()?;
+    let service = LmsServiceImpl { db, rmq_channel };
+
+    tracing::info!("Binaq LMS Core gRPC Server listening on {}", addr);
+    Server::builder()
+        .add_service(LmsCoreServiceServer::new(service))
+        .serve(addr)
+        .await?;
+
+    tracer_provider.shutdown()?;
+    Ok(())
+}

@@ -1,0 +1,181 @@
+<div class="space-y-4 rounded-xl border border-indigo-200 bg-indigo-50/30 p-4">
+      <div class="flex items-center justify-between">
+        <div>
+          <h4 class="text-sm font-bold text-slate-900">
+            Interactive Quiz Questions ({{ questions.length }})
+          </h4>
+          <p class="text-[11px] text-slate-500">
+            Supports LaTeX math, diagrams/images, videos, single/multi-choice options, and open-ended answers.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          (click)="addQuestion()"
+          class="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-500"
+        >
+          + Add Question
+        </button>
+      </div>
+
+      @for (q of questions; track q.id; let qIdx = $index) {
+        <div class="space-y-3 rounded-xl border border-slate-200 bg-white p-4 shadow-2xs">
+          <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2">
+            <span class="text-xs font-bold uppercase text-indigo-600">Question {{ qIdx + 1 }}</span>
+
+            <div class="flex items-center gap-2">
+              <select
+                [(ngModel)]="q.questionType"
+                (ngModelChange)="onQuestionTypeChange(q, $event)"
+                [name]="'qtype_' + q.id"
+                class="rounded-lg border border-slate-300 px-2.5 py-1 text-xs font-medium"
+              >
+                <option value="SINGLE_CHOICE">Multiple Choice (Single Answer)</option>
+                <option value="MULTI_CHOICE">Multiple Choice (Multiple Answers)</option>
+                <option value="OPEN_ENDED">Open-Ended</option>
+              </select>
+
+              <button
+                type="button"
+                (click)="removeQuestion(qIdx)"
+                class="rounded-lg px-2 py-1 text-xs font-semibold text-rose-600 hover:bg-rose-50"
+              >
+                Remove
+              </button>
+            </div>
+          </div>
+
+          <!-- Question Prompt (Markdown + LaTeX) -->
+          <div>
+            <label class="mb-1 block text-[11px] font-semibold text-slate-600">
+              Question Prompt (Markdown &amp; LaTeX $...$) *
+            </label>
+            <textarea
+              [(ngModel)]="q.promptMarkdown"
+              [name]="'qprompt_' + q.id"
+              rows="2"
+              placeholder="e.g. Find the determinant of $A = \begin{pmatrix} 4 & 1 \\ 2 & 3 \end{pmatrix}$ shown in the diagram."
+              class="w-full rounded-lg border border-slate-300 p-2 font-mono text-xs"
+            ></textarea>
+          </div>
+
+          <!-- Question Diagram / Video Uploaders -->
+          <div class="grid grid-cols-1 gap-3 rounded-lg bg-slate-50 p-3 sm:grid-cols-2">
+            <div>
+              <label class="mb-1 block text-[11px] font-semibold text-slate-700">
+                Question Diagram / Image
+              </label>
+              <input
+                type="file"
+                accept="image/*"
+                (change)="uploadQuestionImage(q, $event)"
+                class="block w-full text-xs text-slate-600"
+              />
+              @if (q.imageUrl) {
+                <div class="mt-1 flex items-center gap-2">
+                  <img [src]="q.imageUrl" alt="Preview" class="h-10 w-10 rounded border object-cover" />
+                  <button
+                    type="button"
+                    (click)="q.imageUrl = ''"
+                    class="text-[11px] font-semibold text-rose-600 hover:underline"
+                  >
+                    Clear
+                  </button>
+                </div>
+              }
+            </div>
+
+            <div>
+              <label class="mb-1 block text-[11px] font-semibold text-slate-700">
+                Question Reference Video (.mp4)
+              </label>
+              <input
+                type="file"
+                accept="video/mp4,video/*"
+                (change)="uploadQuestionVideo(q, $event)"
+                class="block w-full text-xs text-slate-600"
+              />
+              @if (q.mediaId) {
+                <p class="mt-1 text-[11px] font-semibold text-emerald-700">
+                  Video linked ({{ q.mediaId | slice: 0 : 8 }}...)
+                </p>
+              }
+            </div>
+          </div>
+
+          <!-- Answer Choices or Open-Ended Reference -->
+          @if (q.questionType === 'OPEN_ENDED') {
+            <div>
+              <label class="mb-1 block text-[11px] font-semibold text-slate-600">
+                Expected Keyword / Reference Answer (for auto-grading)
+              </label>
+              <input
+                type="text"
+                [(ngModel)]="q.expectedAnswer"
+                [name]="'qexp_' + q.id"
+                placeholder="e.g. 10 (leave blank to accept any non-empty response)"
+                class="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-xs"
+              />
+            </div>
+          } @else {
+            <div class="space-y-2">
+              <div class="flex items-center justify-between">
+                <span class="text-[11px] font-semibold text-slate-600">
+                  Answer Choices (check correct answer{{ q.questionType === 'MULTI_CHOICE' ? 's' : '' }})
+                </span>
+                <button
+                  type="button"
+                  (click)="addOption(q)"
+                  class="text-xs font-semibold text-indigo-600 hover:underline"
+                >
+                  + Add Choice
+                </button>
+              </div>
+
+              @for (opt of q.options; track opt.id; let optIdx = $index) {
+                <div class="flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-slate-50/70 p-2">
+                  <input
+                    [type]="q.questionType === 'SINGLE_CHOICE' ? 'radio' : 'checkbox'"
+                    [name]="'correct_' + q.id"
+                    [checked]="opt.isCorrect"
+                    (change)="toggleCorrectOption(q, opt)"
+                    title="Mark as correct answer"
+                    class="text-emerald-600 focus:ring-emerald-500"
+                  />
+
+                  <input
+                    type="text"
+                    [(ngModel)]="opt.text"
+                    [name]="'opt_text_' + opt.id"
+                    placeholder="Choice text..."
+                    class="min-w-40 flex-1 rounded border border-slate-300 bg-white px-2.5 py-1 text-xs"
+                  />
+
+                  <label class="cursor-pointer rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100">
+                    {{ opt.imageUrl ? 'Change Diagram' : '+ Diagram' }}
+                    <input
+                      type="file"
+                      accept="image/*"
+                      (change)="uploadOptionImage(opt, $event)"
+                      class="hidden"
+                    />
+                  </label>
+
+                  @if (opt.imageUrl) {
+                    <img [src]="opt.imageUrl" alt="Choice diagram" class="h-7 w-7 rounded border object-cover" />
+                  }
+
+                  <button
+                    type="button"
+                    (click)="removeOption(q, optIdx)"
+                    class="px-1.5 text-xs font-bold text-slate-400 hover:text-rose-600"
+                  >
+                    &#10005;
+                  </button>
+                </div>
+              }
+            </div>
+          }
+        </div>
+      }
+    </div>

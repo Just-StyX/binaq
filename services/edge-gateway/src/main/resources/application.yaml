@@ -1,0 +1,137 @@
+spring:
+  application:
+    name: edge-gateway
+  config:
+    import: "optional:vault://"
+  cloud:
+    vault:
+      uri: ${VAULT_ADDR:http://localhost:8200}
+      authentication: TOKEN
+      token: ${VAULT_TOKEN:binaq-dev-root-token}
+      kv:
+        enabled: true
+        backend: secret
+        backend-version: 2
+        profile-separator: '/'
+        default-context: application
+        application-name: ${spring.application.name}
+
+    gateway:
+      server:
+        webflux:
+          trusted-proxies: "nginx-edge-proxy"
+          routes:
+            - id: composition-layer-route
+              uri: ${COMPOSITION_URI:http://localhost:8081}
+              predicates:
+                - Path=/api/v1/**, /v3/api-docs/**, /swagger-ui/**, /swagger-ui.html
+              filters:
+                - TokenRelay=
+
+            - id: media-hls-accel-route
+              uri: no://op
+              predicates:
+                - Path=/stream/**
+              filters:
+                - MediaXAccelFilter=/internal-go-stream
+
+            - id: media-webrtc-ws-route
+              uri: ${MEDIA_SERVER_URI:http://localhost:8090}
+              predicates:
+                - Path=/ws/live/**
+              filters:
+                - TokenRelay=
+
+  session:
+    store-type: redis
+    redis:
+      flush-mode: on_save
+      namespace: binaq:session
+
+  data:
+    redis:
+      host: ${redis-host:localhost}
+      port: ${redis-port:6379}
+      password: ${redis-secret:pwd}
+
+  codec:
+    max-in-memory-size: 2MB
+    multipart:
+      max-file-size: ${MAX_FILE_SIZE:500MB}
+      max-request-size: ${MAX_REQUEST_SIZE:500MB}
+
+  security:
+    oauth2:
+      client:
+        registration:
+          keycloak:
+            client-id: ${client-id:binaq}
+            client-secret: ${client-secret}
+            scope:
+              - openid
+              - profile
+              - email
+            authorization-grant-type: authorization_code
+            redirect-uri: "{baseUrl}/login/oauth2/code/{registrationId}"
+        provider:
+          keycloak:
+            authorization-uri: ${KC_PUBLIC_URL:http://localhost/auth}/realms/binaq/protocol/openid-connect/auth
+            token-uri: ${KC_INTERNAL_URL:http://keycloak:8080/auth}/realms/binaq/protocol/openid-connect/token
+            user-info-uri: ${KC_INTERNAL_URL:http://keycloak:8080/auth}/realms/binaq/protocol/openid-connect/userinfo
+            jwk-set-uri: ${KC_INTERNAL_URL:http://keycloak:8080/auth}/realms/binaq/protocol/openid-connect/certs
+            user-name-attribute: preferred_username
+
+server:
+  port: 8000 # Use 8000 locally if Keycloak runs on 8080, or 8080 behind Nginx
+  forward-headers-strategy: framework
+  compression:
+    enabled: true
+    mime-types: "text/html,text/xml,text/plain,text/css,text/javascript,application/javascript,application/json"
+    min-response-size: 1024
+
+management:
+  tracing:
+    sampling:
+      probability: 1.0
+  otlp:
+    tracing:
+      endpoint: ${OTEL_EXPORTER_OTLP_ENDPOINT:http://localhost:4318}/v1/traces
+    metrics:
+      export:
+        url: ${OTEL_EXPORTER_OTLP_ENDPOINT:http://localhost:4318}/v1/metrics
+  endpoints:
+    web:
+      exposure:
+        include: health, info, prometheus, refresh
+  endpoint:
+    health:
+      show-details: "ALWAYS"
+  metrics:
+    tags:
+      application: ${spring.application.name}
+  gateway:
+    health:
+      enabled: true
+
+binaq:
+  properties:
+    logout-url: ${APP_LOGOUT_URL:http://localhost/auth/realms/binaq/protocol/openid-connect/logout}
+    post-logout-redirect-uri: ${APP_POST_LOGOUT_REDIRECT_URI:http://localhost}
+    cors:
+      allowed-origins:
+        - "http://localhost:8080"
+        - "https://adesua.io"
+        - "http://localhost:4200"
+      allowed-methods:
+        - GET
+        - POST
+        - PUT
+        - DELETE
+        - OPTIONS
+        - PATCH
+      allowed-headers:
+        - Authorization
+        - Cache-Control
+        - Content-Type
+        - X-Requested-With
+        - x-XSRF-TOKEN

@@ -1,0 +1,129 @@
+<section class="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
+      <div class="mb-5 flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+        <div>
+          <h2 class="text-base font-bold text-slate-900">My Learning Performance &amp; Credentials</h2>
+          <p class="text-xs text-slate-500">
+            Track your quiz mastery, active study watch time, and earned course certificates.
+          </p>
+        </div>
+      </div>
+
+      @if (loading()) {
+        <p class="py-6 text-center text-xs text-slate-400">Loading performance metrics...</p>
+      } @else if (stats(); as s) {
+        <!-- 4 Summary KPI Cards -->
+        <div class="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <div class="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
+            <span class="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Overall Progress</span>
+            <p class="mt-1 text-2xl font-extrabold text-indigo-600">
+              {{ s.overallCompletionPct | number: '1.0-0' }}%
+            </p>
+            <span class="text-[11px] text-slate-500">
+              {{ s.completedCourses }} of {{ s.totalEnrolledCourses }} courses done
+            </span>
+          </div>
+
+          <div class="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
+            <span class="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Quiz Average</span>
+            <p class="mt-1 text-2xl font-extrabold text-emerald-600">
+              {{ s.overallQuizAverage !== null ? (s.overallQuizAverage | number: '1.0-1') + '%' : '—' }}
+            </p>
+            <span class="text-[11px] text-slate-500">
+              Across {{ s.totalQuizzesTaken }} {{ s.totalQuizzesTaken === 1 ? 'quiz' : 'quizzes' }}
+            </span>
+          </div>
+
+          <div class="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
+            <span class="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Active Study Time</span>
+            <p class="mt-1 text-2xl font-extrabold text-slate-900">
+              {{ formatWatchTime(s.totalWatchTimeSeconds) }}
+            </p>
+            <span class="text-[11px] text-slate-500">Verified video playback</span>
+          </div>
+
+          <div class="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
+            <span class="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Certificates</span>
+            <p class="mt-1 text-2xl font-extrabold text-amber-600">
+              {{ s.completedCourses }}
+            </p>
+            <span class="text-[11px] text-slate-500">Earned credentials</span>
+          </div>
+        </div>
+
+        <!-- Per-Course Mastery Breakdown -->
+        @if (s.courses.length > 0) {
+          <div class="space-y-3">
+            @for (c of s.courses; track c.courseId) {
+              <div class="flex flex-col justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/40 p-4 sm:flex-row sm:items-center">
+                <div class="min-w-0 flex-1">
+                  <div class="flex flex-wrap items-center gap-2">
+                    <a
+                      [routerLink]="['/courses', c.courseId]"
+                      class="truncate text-sm font-bold text-slate-900 hover:text-indigo-600 hover:underline"
+                    >
+                      {{ c.courseTitle }}
+                    </a>
+                    <span
+                      [class]="c.completionPct >= 100
+                        ? 'bg-emerald-100 text-emerald-700'
+                        : 'bg-indigo-100 text-indigo-700'"
+                      class="rounded-full px-2 py-0.5 text-[10px] font-bold"
+                    >
+                      {{ c.completionPct >= 100 ? 'COMPLETED' : c.status }}
+                    </span>
+                  </div>
+
+                  <div class="mt-2 flex items-center gap-3">
+                    <div class="h-2 w-40 overflow-hidden rounded-full bg-slate-200">
+                      <div
+                        class="h-full transition-all"
+                        [class]="c.completionPct >= 100 ? 'bg-emerald-500' : 'bg-indigo-600'"
+                        [style.width.%]="c.completionPct"
+                      ></div>
+                    </div>
+                    <span class="text-xs font-semibold text-slate-600">
+                      {{ c.completedLessons }}/{{ c.totalLessons }} lessons ({{ c.completionPct | number: '1.0-0' }}%)
+                    </span>
+                  </div>
+                </div>
+
+                <div class="flex flex-wrap items-center gap-4 text-xs">
+                  <div>
+                    <span class="block text-[10px] uppercase text-slate-400">Quiz Avg</span>
+                    <strong class="text-slate-800">
+                      {{ c.averageQuizScore !== null ? (c.averageQuizScore | number: '1.0-1') + '%' : 'N/A' }}
+                    </strong>
+                  </div>
+
+                  <div>
+                    <span class="block text-[10px] uppercase text-slate-400">Watch Time</span>
+                    <strong class="text-slate-800">{{ formatWatchTime(c.watchTimeSeconds) }}</strong>
+                  </div>
+
+                  @if (c.completionPct >= 100) {
+                    <button
+                      type="button"
+                      (click)="downloadCertificate(c)"
+                      class="rounded-lg bg-emerald-600 px-3 py-1.5 text-[11px] font-semibold text-white shadow-xs transition hover:bg-emerald-500"
+                    >
+                      Certificate PDF
+                    </button>
+                  } @else {
+                    <a
+                      [routerLink]="['/courses', c.courseId]"
+                      class="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                    >
+                      Continue &rarr;
+                    </a>
+                  }
+                </div>
+              </div>
+            }
+          </div>
+        } @else {
+          <p class="py-4 text-center text-xs text-slate-500">
+            Enroll in a course from the catalog to start tracking your performance!
+          </p>
+        }
+      }
+    </section>

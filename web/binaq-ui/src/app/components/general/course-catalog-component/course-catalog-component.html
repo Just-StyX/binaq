@@ -1,0 +1,92 @@
+<div class="min-h-screen bg-slate-50">
+      <header class="border-b border-slate-200 bg-white px-6 py-4">
+        <div class="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4">
+          <div class="flex items-center gap-4">
+            <a routerLink="/dashboard" class="text-sm font-semibold text-indigo-600 hover:underline">
+              &larr; Dashboard
+            </a>
+            <div>
+              <h1 class="text-xl font-bold text-slate-900">Course Catalog</h1>
+              <p class="text-xs text-slate-500">
+                Browse published courses and self-enroll to track your progress.
+              </p>
+            </div>
+          </div>
+
+          <input
+            type="search"
+            [(ngModel)]="searchQuery"
+            placeholder="Filter courses by title..."
+            class="w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm focus:border-indigo-500 focus:outline-none sm:w-72"
+          />
+        </div>
+      </header>
+
+      <main class="mx-auto max-w-7xl px-6 py-8">
+        @if (loading()) {
+          <div class="grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">
+            @for (i of []; track i) {
+              <div class="h-52 animate-pulse rounded-2xl border border-slate-200 bg-white p-6"></div>
+            }
+          </div>
+        } @else {
+          <div class="grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">
+            @for (course of filteredCourses(); track course.id) {
+              <div class="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-6 shadow-2xs transition hover:border-indigo-300 hover:shadow-md">
+                <div>
+                  <div class="mb-3 flex items-center justify-between text-xs">
+                    <span class="rounded-full bg-slate-100 px-2.5 py-0.5 font-semibold text-slate-700">
+                      {{ course.moduleCount }} Modules &bull; {{ course.lessonCount }} Lessons
+                    </span>
+                    @if (course.isEnrolled) {
+                      <span class="rounded-full bg-emerald-50 px-2.5 py-0.5 font-bold text-emerald-700">
+                        {{ course.completionPercentage | number: '1.0-0' }}% Done
+                      </span>
+                    }
+                  </div>
+
+                  <h2 class="text-lg font-bold text-slate-900">{{ course.title }}</h2>
+                  <p class="mt-2 line-clamp-3 text-xs leading-relaxed text-slate-600">
+                    {{ course.description || 'Explore structured lessons, videos, math notes, and code resources.' }}
+                  </p>
+                </div>
+
+                <div class="mt-6 flex items-center justify-between border-t border-slate-100 pt-4">
+                  <a
+                    [routerLink]="['/courses', course.id]"
+                    class="text-xs font-semibold text-slate-600 hover:text-indigo-600"
+                  >
+                    Preview Syllabus &rarr;
+                  </a>
+
+                  @if (course.isEnrolled) {
+                    <a
+                      [routerLink]="['/courses', course.id]"
+                      class="rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-indigo-500"
+                    >
+                      Continue Learning
+                    </a>
+                  } @else {
+                    <button
+                      type="button"
+                      [disabled]="enrollingId() === course.id"
+                      (click)="enroll(course)"
+                      class="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-emerald-500 disabled:opacity-50"
+                    >
+                      {{ enrollingId() === course.id ? 'Enrolling...' : 'Enroll Now' }}
+                    </button>
+                  }
+                </div>
+              </div>
+            } @empty {
+              <div class="col-span-full rounded-2xl border border-dashed border-slate-300 bg-white p-12 text-center">
+                <p class="text-base font-semibold text-slate-700">No published courses found</p>
+                <p class="mt-1 text-xs text-slate-500">
+                  Create a course from the Dashboard to populate the catalog.
+                </p>
+              </div>
+            }
+          </div>
+        }
+      </main>
+    </div>

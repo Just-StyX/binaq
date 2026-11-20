@@ -1,0 +1,17 @@
+syntax = "proto3";
+package binaq.common.v1;
+
+option java_multiple_files = true;
+option java_package = "com.binaq.proto.common.v1";
+option go_package = "binaq/proto/common/v1;commonv1";
+
+message RequestContext {
+  string tenant_id = 1;
+  string user_id = 2;
+  repeated string roles = 3;
+}
+
+message Pagination {
+  int32 page = 1;
+  int32 page_size = 2;
+}

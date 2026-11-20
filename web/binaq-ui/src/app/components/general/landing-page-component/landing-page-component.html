@@ -1,0 +1,155 @@
+<div class="min-h-screen bg-slate-950 text-white selection:bg-indigo-500 selection:text-white">
+      <!-- Top Navigation Bar -->
+      <header class="border-b border-white/10 bg-slate-950/80 backdrop-blur-md">
+        <div class="mx-auto flex max-w-7xl items-center justify-between px-6 py-4">
+          <div class="flex items-center gap-2.5">
+            <img
+                src="/binaq-logo-dark.svg"
+                alt="Binaq Learning Experience"
+                class="h-12 w-auto select-none"
+            />
+          </div>
+
+          <nav class="hidden items-center gap-8 text-sm font-medium text-slate-300 md:flex">
+            <a href="#features" class="transition hover:text-white">Platform</a>
+            <a routerLink="/dashboard" class="transition hover:text-white">Live Classroom</a>
+            <a routerLink="/dashboard" class="transition hover:text-white">AI Discovery</a>
+          </nav>
+
+          <div class="flex items-center gap-3">
+            @if (auth.isAuthenticated()) {
+              <span class="hidden text-xs text-slate-400 sm:inline">
+                Signed in as <strong class="text-white">{{ auth.username() }}</strong>
+              </span>
+              <a
+                routerLink="/dashboard"
+                class="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-500"
+              >
+                Go to Dashboard &rarr;
+              </a>
+            } @else {
+              <button
+                type="button"
+                (click)="signIn()"
+                class="rounded-lg px-4 py-2 text-sm font-semibold text-slate-200 transition hover:bg-white/10"
+              >
+                Sign In
+              </button>
+              <button
+                type="button"
+                (click)="signIn()"
+                class="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-500"
+              >
+                Get Started
+              </button>
+            }
+          </div>
+        </div>
+      </header>
+
+      <!-- Hero Section -->
+      <section class="relative overflow-hidden px-6 pt-20 pb-24">
+        <div class="pointer-events-none absolute inset-0 -z-10 bg-[radial-gradient(ellipse_at_top,var(--tw-gradient-stops))] from-indigo-900/40 via-slate-950 to-slate-950"></div>
+
+        <div class="mx-auto max-w-4xl text-center">
+          <span class="inline-flex items-center gap-2 rounded-full border border-indigo-400/30 bg-indigo-500/10 px-3.5 py-1 text-xs font-semibold text-indigo-300">
+            Unified LMS &bull; AI-Powered LXP &bull; Real-Time WebRTC Studio
+          </span>
+
+          <h1 class="mt-6 text-4xl font-extrabold tracking-tight text-white sm:text-6xl">
+            Where Structured Courses Meet
+            <span class="bg-linear-to-r from-indigo-400 via-sky-300 to-emerald-300 bg-clip-text text-transparent">
+              Live Interactive Learning
+            </span>
+          </h1>
+
+          <p class="mx-auto mt-6 max-w-2xl text-base leading-relaxed text-slate-300 sm:text-lg">
+            Author rich lessons with LaTeX mathematics, syntax-highlighted code, adaptive HLS video streaming,
+            multi-modal assessments, and low-latency multi-speaker classrooms—all in one unified workspace.
+          </p>
+
+          <div class="mt-10 flex flex-wrap items-center justify-center gap-4">
+            @if (auth.isAuthenticated()) {
+              <a
+                routerLink="/dashboard"
+                class="rounded-xl bg-indigo-600 px-6 py-3.5 text-sm font-semibold text-white shadow-lg shadow-indigo-600/25 transition hover:bg-indigo-500"
+              >
+                Open Learning Workspace &rarr;
+              </a>
+              <a
+                routerLink="/courses"
+                class="rounded-xl border border-white/15 bg-white/5 px-6 py-3.5 text-sm font-semibold text-white transition hover:bg-white/10"
+              >
+                Browse Course Catalog
+              </a>
+            } @else {
+              <button
+                type="button"
+                (click)="signIn()"
+                class="rounded-xl bg-indigo-600 px-6 py-3.5 text-sm font-semibold text-white shadow-lg shadow-indigo-600/25 transition hover:bg-indigo-500"
+              >
+                Sign In to Workspace &rarr;
+              </button>
+              <a
+                href="#features"
+                class="rounded-xl border border-white/15 bg-white/5 px-6 py-3.5 text-sm font-semibold text-white transition hover:bg-white/10"
+              >
+                Explore Capabilities
+              </a>
+            }
+          </div>
+        </div>
+      </section>
+
+      <!-- Feature Grid -->
+      <section id="features" class="border-t border-white/10 bg-slate-900/50 px-6 py-20">
+        <div class="mx-auto max-w-7xl">
+          <div class="mb-12 text-center">
+            <h2 class="text-2xl font-bold text-white sm:text-3xl">Engineered for Deep Technical Mastery</h2>
+            <p class="mt-2 text-sm text-slate-400">
+              Built from the ground up for STEM courses, engineering teams, and live cohort instruction.
+            </p>
+          </div>
+
+          <div class="grid grid-cols-1 gap-6 md:grid-cols-3">
+            <div class="rounded-2xl border border-white/10 bg-slate-900/80 p-6">
+              <div class="mb-4 inline-flex h-10 w-10 items-center justify-center rounded-lg bg-indigo-500/20 text-indigo-300 font-bold">
+                &sum;
+              </div>
+              <h3 class="text-lg font-bold text-white">Rich STEM &amp; Code Authoring</h3>
+              <p class="mt-2 text-sm leading-relaxed text-slate-400">
+                Write Markdown lessons with native KaTeX math formulas, syntax-highlighted code blocks, PDF slides,
+                and downloadable source repositories.
+              </p>
+            </div>
+
+            <div id="live-classroom" class="rounded-2xl border border-white/10 bg-slate-900/80 p-6">
+              <div class="mb-4 inline-flex h-10 w-10 items-center justify-center rounded-lg bg-emerald-500/20 text-emerald-300 font-bold">
+                &#9673;
+              </div>
+              <h3 class="text-lg font-bold text-white">Multi-Speaker Live Classrooms</h3>
+              <p class="mt-2 text-sm leading-relaxed text-slate-400">
+                Host low-latency WebRTC video sessions with screen sharing, real-time chat, role-gated broadcasting,
+                and one-click lecture recording to HLS.
+              </p>
+            </div>
+
+            <div id="ai-lxp" class="rounded-2xl border border-white/10 bg-slate-900/80 p-6">
+              <div class="mb-4 inline-flex h-10 w-10 items-center justify-center rounded-lg bg-sky-500/20 text-sky-300 font-bold">
+                &#10022;
+              </div>
+              <h3 class="text-lg font-bold text-white">Semantic LXP &amp; Assessments</h3>
+              <p class="mt-2 text-sm leading-relaxed text-slate-400">
+                Auto-index lectures into vector search and evaluate mastery with multi-modal quizzes featuring
+                diagrams, video clips, and instant scoring.
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Footer -->
+      <footer class="border-t border-white/10 px-6 py-8 text-center text-xs text-slate-500">
+        Binaq Learning Experience &amp; Media Platform
+      </footer>
+    </div>

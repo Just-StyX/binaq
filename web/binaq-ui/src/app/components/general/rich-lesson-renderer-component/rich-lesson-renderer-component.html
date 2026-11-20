@@ -1,0 +1,54 @@
+<div class="space-y-6">
+      <!-- Markdown + LaTeX Math Body -->
+      <article
+        class="prose prose-slate max-w-none prose-pre:rounded-xl prose-pre:bg-slate-900 prose-pre:text-slate-100 prose-a:text-indigo-600"
+        [innerHTML]="renderedHtml()"
+      ></article>
+
+      <!-- Attached Files (PDFs, Images, Code Archives) -->
+      @if (attachments().length > 0) {
+        <div class="border-t border-slate-200 pt-5">
+          <h4 class="mb-3 text-xs font-bold uppercase tracking-wider text-slate-500">
+            Lesson Resources & Attachments ({{ attachments().length }})
+          </h4>
+
+          <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            @for (att of attachments(); track att.url) {
+              @if (att.fileType === 'IMAGE') {
+                <div class="overflow-hidden rounded-xl border border-slate-200 bg-slate-50 sm:col-span-2">
+                  <img [src]="att.url" [alt]="att.name" class="max-h-96 w-full object-contain bg-white" />
+                  <div class="flex items-center justify-between px-4 py-2 text-xs text-slate-600">
+                    <span class="font-medium">{{ att.name }}</span>
+                    <a [href]="att.url" target="_blank" class="font-semibold text-indigo-600 hover:underline">
+                      Open Full Image &rarr;
+                    </a>
+                  </div>
+                </div>
+              } @else {
+                <a
+                  [href]="att.url"
+                  target="_blank"
+                  rel="noopener"
+                  class="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 p-3.5 transition hover:border-indigo-300 hover:bg-indigo-50/40"
+                >
+                  <div class="flex items-center gap-3 overflow-hidden">
+                    <span
+                      class="rounded-md px-2 py-1 text-[10px] font-bold uppercase"
+                      [ngClass]="{
+                        'bg-rose-100 text-rose-700': att.fileType === 'PDF',
+                        'bg-emerald-100 text-emerald-700': att.fileType === 'CODE',
+                        'bg-slate-200 text-slate-700': att.fileType !== 'PDF' && att.fileType !== 'CODE'
+                      }"
+                    >
+                      {{ att.fileType }}
+                    </span>
+                    <span class="truncate text-sm font-medium text-slate-800">{{ att.name }}</span>
+                  </div>
+                  <span class="ml-2 shrink-0 text-xs font-semibold text-indigo-600">Open &rarr;</span>
+                </a>
+              }
+            }
+          </div>
+        </div>
+      }
+    </div>

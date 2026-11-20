@@ -1,0 +1,37 @@
+syntax = "proto3";
+package binaq.media.v1;
+
+import "common.proto";
+
+option java_multiple_files = true;
+option java_package = "com.binaq.proto.media.v1";
+option go_package = "binaq/proto/media/v1;mediav1";
+
+service MediaService {
+  rpc GetPlaybackUrl (PlaybackRequest) returns (PlaybackResponse);
+  rpc CreateLiveSession (LiveSessionRequest) returns (LiveSessionResponse);
+}
+
+message PlaybackRequest {
+  binaq.common.v1.RequestContext ctx = 1;
+  string media_id = 2;
+}
+
+message PlaybackResponse {
+  string hls_manifest_url = 1;
+  string dash_manifest_url = 2;
+  int64 expires_at_unix = 3;
+  int32 duration_seconds = 4;
+}
+
+message LiveSessionRequest {
+  binaq.common.v1.RequestContext ctx = 1;
+  string course_id = 2;
+  string room_name = 3;
+}
+
+message LiveSessionResponse {
+  string session_id = 1;
+  string webrtc_signaling_url = 2;
+  string join_token = 3;
+}

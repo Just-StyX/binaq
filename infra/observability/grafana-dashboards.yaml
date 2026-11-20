@@ -1,0 +1,10 @@
+apiVersion: 1
+providers:
+  - name: 'Binaq Dashboards'
+    orgId: 1
+    folder: 'Binaq Platform'
+    type: file
+    disableDeletion: false
+    editable: true
+    options:
+      path: /var/lib/grafana/dashboards

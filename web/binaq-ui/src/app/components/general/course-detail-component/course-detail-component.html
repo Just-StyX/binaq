@@ -1,0 +1,422 @@
+<div class="min-h-screen bg-slate-50">
+  <!-- Top Bar -->
+  <header class="border-b border-slate-200 bg-white px-6 py-4">
+    <div class="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4">
+      <div class="flex items-center gap-4">
+        <a routerLink="/courses" class="text-sm font-semibold text-indigo-600 hover:underline">
+          &larr; Catalog
+        </a>
+        @if (course(); as c) {
+          <div>
+            <h1 class="text-xl font-bold text-slate-900">{{ c.title }}</h1>
+            @if (c.description) {
+              <p class="text-xs text-slate-500">{{ c.description }}</p>
+            }
+          </div>
+        }
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          (click)="openCourseLiveRoom()"
+          class="rounded-lg bg-rose-600 px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-rose-500"
+        >
+          {{ auth.canAuthor() ? 'Start Live Class' : 'Join Live Class' }}
+        </button>
+
+        @if (auth.canAuthor()) {
+          <button
+            type="button"
+            (click)="showGradebook.set(true)"
+            class="rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
+          >
+            Gradebook &amp; Analytics
+          </button>
+          <button
+            type="button"
+            (click)="openEditCourseModal()"
+            class="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+          >
+            Edit Course
+          </button>
+          <button
+            type="button"
+            (click)="deleteCourse()"
+            class="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100"
+          >
+            Delete Course
+          </button>
+          <button
+            type="button"
+            (click)="openCreateLessonModal()"
+            class="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-xs transition hover:bg-indigo-500"
+          >
+            + Add Rich Lesson / Quiz
+          </button>
+        }
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Syllabus + Lesson Reader -->
+  @if (course(); as c) {
+    <main class="mx-auto grid max-w-7xl grid-cols-1 gap-6 px-6 py-8 lg:grid-cols-4">
+      <!-- Left Syllabus Tree -->
+      <aside class="space-y-4 lg:col-span-1">
+        @for (mod of c.modules; track mod.id) {
+          <div class="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xs">
+            <div class="flex items-center justify-between gap-2 border-b border-slate-100 bg-slate-50 px-3 py-2.5">
+              <span class="truncate text-xs font-bold uppercase tracking-wide text-slate-700">
+                {{ mod.title }}
+              </span>
+              @if (auth.canAuthor()) {
+                <div class="flex shrink-0 items-center gap-1">
+                <button
+                  type="button"
+                  (click)="renameModule(mod)"
+                  title="Rename module"
+                  class="rounded px-1.5 py-0.5 text-[11px] font-semibold text-slate-500 hover:bg-slate-200"
+                >
+                  Edit
+                </button>
+                <button
+                  type="button"
+                  (click)="deleteModule(mod.id)"
+                  title="Delete module"
+                  class="rounded px-1.5 py-0.5 text-[11px] font-semibold text-rose-600 hover:bg-rose-100"
+                >
+                  &#10005;
+                </button>
+              </div>
+              }
+            </div>
+
+            <ul class="divide-y divide-slate-100">
+              @for (lesson of mod.lessons; track lesson.id) {
+                <li class="flex items-center justify-between pr-2">
+                  <button
+                    type="button"
+                    (click)="activeLesson.set(lesson)"
+                    [class]="activeLesson()?.id === lesson.id ? 'bg-indigo-50 text-indigo-700 font-semibold' : 'text-slate-700 hover:bg-slate-50'"
+                    class="flex flex-1 items-center justify-between overflow-hidden px-3 py-3 text-left text-sm transition"
+                  >
+                    <span class="flex items-center gap-2 truncate">
+                      <span
+                        class="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-[10px] font-bold"
+                        [class]="lesson.isCompleted ? 'bg-emerald-600 text-white' : 'border border-slate-300 text-transparent'"
+                      >
+                        &#10003;
+                      </span>
+                      <span class="truncate">{{ lesson.title }}</span>
+                    </span>
+                    <span class="ml-2 shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold text-slate-500">
+                      {{ lesson.contentType }}
+                    </span>
+                  </button>
+
+                  @if (auth.canAuthor()) {
+                    <button
+                    type="button"
+                    (click)="deleteLesson(lesson.id)"
+                    title="Delete lesson"
+                    class="ml-1 rounded p-1 text-xs text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                  >
+                    &#10005;
+                  </button>
+                  }
+                </li>
+              }
+            </ul>
+          </div>
+        } @empty {
+          <div class="rounded-xl border border-dashed border-slate-300 bg-white p-6 text-center text-xs text-slate-500">
+            No modules yet. Click <strong>+ Add Rich Lesson / Quiz</strong> above.
+          </div>
+        }
+      </aside>
+
+      <!-- Right Lesson Stage -->
+      <section class="lg:col-span-3">
+        @if (activeLesson(); as lesson) {
+          <div class="space-y-6 rounded-2xl border border-slate-200 bg-white p-6 shadow-2xs">
+            @if (completionPct() >= 100) {
+              <div class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3">
+                <div>
+                  <p class="text-xs font-bold text-emerald-900">
+                    Course Completed! Your official certificate is ready.
+                  </p>
+                  <p class="text-[11px] text-emerald-700">
+                    Download your verified PDF certificate of completion to share or archive.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  (click)="downloadCertificate()"
+                  [disabled]="downloadingCert()"
+                  class="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-emerald-500 disabled:opacity-50"
+                >
+                  {{ downloadingCert() ? 'Generating PDF...' : 'Download Certificate (PDF)' }}
+                </button>
+              </div>
+            } @else {
+              <div class="flex items-center justify-between rounded-lg bg-slate-50 px-3.5 py-2 text-xs text-slate-600">
+                <span>Course Progress</span>
+                <span class="font-bold text-indigo-600">{{ completionPct() }}% Completed</span>
+              </div>
+            }
+
+            <div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
+              <div>
+                <span class="rounded-full bg-indigo-50 px-2.5 py-0.5 text-[11px] font-bold text-indigo-700">
+                  {{ lesson.contentType }}
+                </span>
+                <h2 class="mt-1 text-2xl font-bold text-slate-900">{{ lesson.title }}</h2>
+              </div>
+
+              <div class="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  [disabled]="updatingProgress()"
+                  (click)="toggleLessonComplete(lesson)"
+                  [class]="lesson.isCompleted
+                    ? 'bg-emerald-600 text-white hover:bg-emerald-500'
+                    : 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-50'"
+                  class="rounded-lg px-4 py-2 text-xs font-semibold transition disabled:opacity-50"
+                >
+                  {{ lesson.isCompleted ? '✓ Completed' : 'Mark Lesson Completed' }}
+                </button>
+                @if (auth.canAuthor()) {
+                  <button
+                    type="button"
+                    (click)="openEditLessonModal(lesson)"
+                    class="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    Edit Lesson
+                  </button>
+                }
+              </div>
+            </div>
+
+            @if (lesson.mediaId) {
+              <binaq-inline-hls-player-component
+                [mediaId]="lesson.mediaId"
+                (watchTimeTick)="recordWatchTime(lesson, $event)"
+              />
+            }
+
+            <binaq-rich-lesson-renderer-component
+              [markdown]="lesson.contentMarkdown"
+              [files]="lesson.attachments"
+            />
+
+            @if (lesson.quizQuestions && lesson.quizQuestions.length > 0) {
+              <binaq-quiz-player-component
+                [questions]="lesson.quizQuestions"
+                [lastScore]="lesson.quizScore"
+                (scoreSubmitted)="onQuizSubmitted(lesson, $event)"
+              />
+            }
+
+            <binaq-lesson-discussion-component
+              [courseId]="courseId"
+              [lessonId]="lesson.id"
+            />
+          </div>
+        } @else {
+          <div class="flex h-80 flex-col items-center justify-center rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center">
+            <p class="text-base font-semibold text-slate-700">Select a lesson from the syllabus</p>
+            <p class="mt-1 text-xs text-slate-500">
+              Or click "+ Add Rich Lesson / Quiz" to create notes, math equations, videos, and quizzes.
+            </p>
+          </div>
+        }
+      </section>
+
+    </main>
+  }
+
+  <!-- Edit Course Modal -->
+  @if (showEditCourse()) {
+    <div class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs">
+      <div class="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-xl">
+        <h2 class="mb-4 text-lg font-bold text-slate-900">Edit Course Details</h2>
+        <form (ngSubmit)="saveCourseEdit()" class="space-y-4">
+          <div>
+            <label class="mb-1 block text-xs font-semibold uppercase text-slate-600">Course Title *</label>
+            <input
+              type="text"
+              name="editCourseTitle"
+              [(ngModel)]="editCourseTitle"
+              required
+              class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            />
+          </div>
+          <div>
+            <label class="mb-1 block text-xs font-semibold uppercase text-slate-600">Description</label>
+            <textarea
+              name="editCourseDesc"
+              [(ngModel)]="editCourseDescription"
+              rows="3"
+              class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            ></textarea>
+          </div>
+          <div class="flex justify-end gap-3 pt-2">
+            <button
+              type="button"
+              (click)="showEditCourse.set(false)"
+              class="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              class="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-500"
+            >
+              {{ saving() ? 'Saving...' : (editingLessonId() ? 'Save Lesson Changes' : 'Publish Lesson') }}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  }
+
+    <!-- Add Rich Lesson & Quiz Modal -->
+  @if (showAddLesson()) {
+    <div class="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-900/60 p-4 backdrop-blur-xs">
+      <div class="my-8 max-h-[90vh] w-full max-w-4xl overflow-y-auto rounded-2xl border border-slate-200 bg-white p-6 shadow-xl">
+        <div class="mb-4 flex items-center justify-between border-b border-slate-100 pb-3">
+          <h2 class="text-lg font-bold text-slate-900">
+            {{ editingLessonId() ? 'Edit Lesson & Interactive Quiz' : 'Add Rich Lesson & Interactive Quiz' }}
+          </h2>
+          <button type="button" (click)="showAddLesson.set(false)" class="text-slate-400 hover:text-slate-600">
+            &#10005;
+          </button>
+        </div>
+
+        <form (ngSubmit)="saveLesson()" class="space-y-4">
+          <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div>
+              <label class="mb-1 block text-xs font-semibold uppercase text-slate-600">Module Title</label>
+              <input
+                type="text"
+                name="moduleTitle"
+                [(ngModel)]="moduleTitle"
+                class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
+            <div>
+              <label class="mb-1 block text-xs font-semibold uppercase text-slate-600">Lesson Title *</label>
+              <input
+                type="text"
+                name="lessonTitle"
+                [(ngModel)]="lessonTitle"
+                required
+                class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 gap-4 lg:grid-cols-2">
+            <div>
+              <label class="mb-1 block text-xs font-semibold uppercase text-slate-600">
+                Markdown + LaTeX Math ($inline$ or $$block$$)
+              </label>
+              <textarea
+                name="contentMarkdown"
+                [(ngModel)]="contentMarkdown"
+                rows="8"
+                class="w-full rounded-lg border border-slate-300 p-3 font-mono text-xs"
+              ></textarea>
+            </div>
+            <div class="rounded-lg border border-slate-200 bg-slate-50 p-3">
+              <span class="mb-2 block text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                Live Math &amp; Markdown Preview
+              </span>
+              <div class="max-h-52 overflow-y-auto">
+                <binaq-rich-lesson-renderer-component
+                  [markdown]="contentMarkdown"
+                  [files]="uploadedAttachments()"
+                />
+              </div>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 gap-4 rounded-xl border border-slate-200 bg-slate-50 p-4 sm:grid-cols-2">
+            <div>
+              <label class="mb-1 block text-xs font-semibold text-slate-700">
+                Optional Lesson Video (.mp4 -> HLS)
+              </label>
+              <input
+                type="file"
+                accept="video/mp4,video/*"
+                (change)="onVideoSelected($event)"
+                class="block w-full text-xs text-slate-600"
+              />
+              @if (uploadedMediaId()) {
+                <p class="mt-1 text-[11px] font-semibold text-emerald-700">
+                  Video linked ({{ uploadedMediaId() }})
+                </p>
+              }
+            </div>
+
+            <div>
+              <label class="mb-1 block text-xs font-semibold text-slate-700">
+                Attach PDFs, Images, or Code Files
+              </label>
+              <input
+                type="file"
+                multiple
+                (change)="onAttachmentsSelected($event)"
+                class="block w-full text-xs text-slate-600"
+              />
+              <p class="mt-1 text-[11px] text-slate-500">
+                {{ uploadedAttachments().length }} file(s) attached
+              </p>
+              <div class="mt-2 flex flex-wrap gap-1.5">
+                @for (att of uploadedAttachments(); track att.url) {
+                  <span class="inline-flex items-center gap-1.5 rounded-md bg-white px-2 py-0.5 text-[11px] font-medium text-slate-700 ring-1 ring-slate-200">
+                    <span class="max-w-35 truncate">{{ att.name }}</span>
+                    <button
+                      type="button"
+                      (click)="removeUploadedAttachment(att.url)"
+                      class="font-bold text-rose-600 hover:text-rose-800"
+                    >
+                      &#10005;
+                    </button>
+                  </span>
+                }
+              </div>
+            </div>
+          </div>
+
+          <binaq-quiz-builder-component [(questions)]="quizQuestions" />
+
+          <div class="flex justify-end gap-3 pt-2">
+            <button
+              type="button"
+              (click)="showAddLesson.set(false)"
+              class="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              [disabled]="saving() || !lessonTitle.trim()"
+              class="rounded-lg bg-indigo-600 px-5 py-2 text-sm font-semibold text-white hover:bg-indigo-500 disabled:opacity-50"
+            >
+              {{ saving() ? 'Saving...' : 'Publish Lesson' }}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  }
+</div>
+
+@if (showGradebook()) {
+  <binaq-course-grade-book-modal-component
+    [courseId]="courseId"
+    (close)="showGradebook.set(false)"
+  />
+}

@@ -1,0 +1,232 @@
+<div class="flex min-h-screen flex-col bg-slate-950 text-white">
+  <!-- Top Classroom Header -->
+  <header class="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 bg-slate-900/90 px-6 py-3.5">
+    <div class="flex items-center gap-4">
+      <a routerLink="/dashboard" class="text-xs font-semibold text-indigo-400 hover:underline">
+        &larr; Dashboard
+      </a>
+      <div class="flex items-center gap-2.5">
+        <span class="inline-flex h-2.5 w-2.5 rounded-full" [class]="connected() ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'"></span>
+        <h1 class="text-base font-bold tracking-tight">Room: {{ sessionId }}</h1>
+      </div>
+      <span class="rounded-full bg-slate-800 px-2.5 py-0.5 text-xs font-medium text-slate-300">
+        {{ participantList().length }} in room
+      </span>
+    </div>
+
+    <div class="flex flex-wrap items-center gap-2.5">
+      <button
+        type="button"
+        (click)="copyInviteLink()"
+        class="rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-200 transition hover:bg-slate-700"
+      >
+        {{ copiedLink() ? '&#10003; Invite Link Copied!' : 'Copy Room Link' }}
+      </button>
+
+      @if (auth.canAuthor()) {
+        <button
+          type="button"
+          (click)="toggleRecording()"
+          [class]="isRecording() ? 'bg-rose-600 text-white animate-pulse' : 'border border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700'"
+          class="rounded-lg px-3 py-1.5 text-xs font-semibold transition"
+        >
+          {{ isRecording() ? 'Stop & Publish Recording' : 'Record Class' }}
+        </button>
+      }
+    </div>
+  </header>
+
+  @if (errorMessage()) {
+    <div class="bg-rose-600/90 px-6 py-2.5 text-center text-xs font-semibold text-white">
+      {{ errorMessage() }}
+    </div>
+  }
+
+  <!-- Main Video Grid + Chat Sidebar -->
+  <div class="grid flex-1 grid-cols-1 lg:grid-cols-4">
+    <!-- Zoom-Style Responsive Video Grid -->
+    <main class="flex flex-col justify-between p-4 lg:col-span-3">
+      @if (spotlightTile(); as spotlight) {
+        <!-- LION'S SHARE SCREEN-SHARE SPOTLIGHT LAYOUT -->
+        <div class="flex flex-1 flex-col gap-3 xl:flex-row">
+          <!-- Main Screen Share Stage (~80% width) -->
+          <div class="relative flex flex-1 items-center justify-center overflow-hidden rounded-2xl border-2 border-indigo-500/70 bg-black shadow-2xl">
+            <video
+              [srcObject]="spotlight.stream"
+              [muted]="spotlight.isLocal"
+              autoplay
+              playsinline
+              class="h-full max-h-[74vh] w-full object-contain"
+            ></video>
+            <div class="absolute top-3 left-3 rounded-lg bg-indigo-600/90 px-3 py-1 text-xs font-bold text-white shadow">
+              Presenting: {{ spotlight.username }}
+            </div>
+          </div>
+
+          <!-- Compact Participant Camera Strip (~20% width on xl, horizontal strip on smaller screens) -->
+          @if (stripTiles().length > 0) {
+            <div class="flex gap-3 overflow-x-auto xl:w-60 xl:flex-col xl:overflow-y-auto">
+              @for (tile of stripTiles(); track tile.userId) {
+                <div class="relative aspect-video w-44 shrink-0 overflow-hidden rounded-xl border border-slate-800 bg-slate-900 shadow xl:w-full">
+                  <video
+                    [srcObject]="tile.stream"
+                    [muted]="tile.isLocal"
+                    autoplay
+                    playsinline
+                    class="h-full w-full object-cover"
+                    [class.scale-x-[-1]]="tile.isLocal"
+                  ></video>
+                  <div class="absolute inset-x-2 bottom-2 flex items-center justify-between rounded-lg bg-slate-950/75 px-2 py-1 text-[11px]">
+                    <span class="truncate font-semibold text-white">{{ tile.username }}</span>
+                    @if (auth.canAuthor() && !tile.isLocal) {
+                      <button
+                        type="button"
+                        (click)="muteStudent(tile.userId)"
+                        class="ml-1 rounded bg-rose-600 px-1.5 py-0.5 text-[9px] font-bold text-white"
+                      >
+                        Mute
+                      </button>
+                    }
+                  </div>
+                </div>
+              }
+            </div>
+          }
+        </div>
+      } @else {
+        <!-- STANDARD MULTI-SPEAKER CAMERA GRID -->
+        <div
+          class="grid flex-1 gap-4"
+          [ngClass]="{
+            'grid-cols-1': visibleSpeakers().length <= 1,
+            'grid-cols-1 sm:grid-cols-2': visibleSpeakers().length === 2,
+            'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3': visibleSpeakers().length >= 3
+          }"
+        >
+          @for (tile of visibleSpeakers(); track tile.userId) {
+            <div class="relative flex aspect-video items-center justify-center overflow-hidden rounded-2xl border border-slate-800 bg-slate-900 shadow-lg">
+              <video
+                [srcObject]="tile.stream"
+                [muted]="tile.isLocal"
+                autoplay
+                playsinline
+                class="h-full w-full object-cover"
+                [class.scale-x-[-1]]="tile.isLocal && !isScreenSharing()"
+              ></video>
+
+              <div class="absolute inset-x-3 bottom-3 flex items-center justify-between rounded-xl bg-slate-950/75 px-3 py-1.5 backdrop-blur-xs">
+                <span class="text-xs font-semibold text-white">
+                  {{ tile.username }} {{ tile.isLocal ? '(You)' : '' }}
+                </span>
+
+                @if (auth.canAuthor() && !tile.isLocal) {
+                  <button
+                    type="button"
+                    (click)="muteStudent(tile.userId)"
+                    class="rounded bg-rose-600/90 px-2 py-0.5 text-[10px] font-bold text-white hover:bg-rose-500"
+                  >
+                    Mute Mic
+                  </button>
+                }
+              </div>
+            </div>
+          } @empty {
+            <div class="flex h-full min-h-90 flex-col items-center justify-center rounded-2xl border border-dashed border-slate-800 bg-slate-900/40 p-8 text-center">
+              <p class="text-base font-semibold text-slate-300">No cameras active yet</p>
+              <p class="mt-1 text-xs text-slate-500">
+                Click <strong>Turn On Camera</strong> or <strong>Share Screen</strong> below to begin.
+              </p>
+            </div>
+          }
+        </div>
+      }
+
+      <!-- Bottom Zoom-Style Media Control Dock -->
+      <div class="mt-4 flex flex-wrap items-center justify-center gap-3 rounded-2xl border border-slate-800 bg-slate-900/90 px-6 py-3">
+        <button
+          type="button"
+          (click)="toggleCamera()"
+          [class]="cameraOn() ? 'bg-indigo-600 text-white hover:bg-indigo-500' : 'bg-slate-800 text-slate-200 hover:bg-slate-700'"
+          class="rounded-xl px-4 py-2 text-xs font-semibold transition"
+        >
+          {{ cameraOn() ? 'Turn Off Camera' : 'Turn On Camera' }}
+        </button>
+
+        <button
+          type="button"
+          (click)="toggleMic()"
+          [class]="micOn() ? 'bg-emerald-600 text-white hover:bg-emerald-500' : 'bg-slate-800 text-slate-200 hover:bg-slate-700'"
+          class="rounded-xl px-4 py-2 text-xs font-semibold transition"
+        >
+          {{ micOn() ? 'Mute Mic' : 'Unmute Mic' }}
+        </button>
+
+        <button
+          type="button"
+          (click)="toggleScreenShare()"
+          [class]="isScreenSharing() ? 'bg-amber-600 text-white' : 'bg-slate-800 text-slate-200 hover:bg-slate-700'"
+          class="rounded-xl px-4 py-2 text-xs font-semibold transition"
+        >
+          {{ isScreenSharing() ? 'Stop Screen Share' : 'Share Screen' }}
+        </button>
+
+        <a
+          routerLink="/dashboard"
+          class="rounded-xl bg-rose-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-rose-500"
+        >
+          Leave Room
+        </a>
+      </div>
+    </main>
+
+    <!-- Right Participants & Live Chat Sidebar -->
+    <aside class="flex flex-col border-t border-slate-800 bg-slate-900/60 lg:col-span-1 lg:border-t-0 lg:border-l">
+      <!-- Participants Roster -->
+      <div class="border-b border-slate-800 p-4">
+        <h2 class="mb-2 text-xs font-bold uppercase tracking-wider text-slate-400">
+          Participants ({{ participantList().length }})
+        </h2>
+        <div class="flex flex-wrap gap-1.5">
+          @for (p of participantList(); track p.id) {
+            <span class="rounded-full bg-slate-800 px-2.5 py-1 text-xs font-medium text-slate-200">
+              {{ p.name }}
+            </span>
+          }
+        </div>
+      </div>
+
+      <!-- Chat Messages -->
+      <div class="flex-1 space-y-3 overflow-y-auto p-4">
+        @for (msg of chatMessages(); track $index) {
+          <div class="rounded-xl bg-slate-800/80 p-3 text-xs">
+            <div class="mb-1 flex items-center justify-between text-[11px] text-slate-400">
+              <strong class="text-indigo-300">{{ msg.username }}</strong>
+              <span>{{ msg.timestamp }}</span>
+            </div>
+            <p class="leading-relaxed text-slate-100">{{ msg.text }}</p>
+          </div>
+        } @empty {
+          <p class="py-8 text-center text-xs text-slate-500">No messages yet. Say hello!</p>
+        }
+      </div>
+
+      <!-- Chat Input -->
+      <form (ngSubmit)="sendChat()" class="flex gap-2 border-t border-slate-800 p-3">
+        <input
+          type="text"
+          name="chatDraft"
+          [(ngModel)]="chatDraft"
+          placeholder="Message classroom..."
+          class="flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white focus:border-indigo-500 focus:outline-none"
+        />
+        <button
+          type="submit"
+          [disabled]="!chatDraft.trim()"
+          class="rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-50"
+        >
+          Send
+        </button>
+      </form>
+    </aside>
+  </div>
+</div>

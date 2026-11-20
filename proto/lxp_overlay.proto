@@ -1,0 +1,54 @@
+syntax = "proto3";
+package binaq.lxp.v1;
+
+import "common.proto";
+
+option java_multiple_files = true;
+option java_package = "com.binaq.proto.lxp.v1";
+option go_package = "binaq/proto/lxp/v1;lxpv1";
+
+service LxpOverlayService {
+  rpc GetPersonalizedFeed (FeedRequest) returns (FeedResponse);
+  rpc GetRelatedResources (RelatedRequest) returns (FeedResponse);
+  rpc CreatePlaylist (CreatePlaylistRequest) returns (PlaylistResponse);
+}
+
+message FeedRequest {
+  binaq.common.v1.RequestContext ctx = 1;
+  binaq.common.v1.Pagination pagination = 2;
+  repeated string filter_skills = 3;
+}
+
+message LearningItem {
+  string id = 1;
+  string title = 2;
+  string source_type = 3; // INTERNAL_LMS, EXTERNAL_ARTICLE, VIDEO, PODCAST
+  string external_url = 4;
+  string lms_course_id = 5;
+  string media_id = 6;
+  repeated string skill_tags = 7;
+  float relevance_score = 8;
+}
+
+message FeedResponse {
+  repeated LearningItem items = 1;
+}
+
+message RelatedRequest {
+  binaq.common.v1.RequestContext ctx = 1;
+  string learning_item_id = 2;
+  int32 limit = 3;
+}
+
+message CreatePlaylistRequest {
+  binaq.common.v1.RequestContext ctx = 1;
+  string title = 2;
+  bool is_public = 3;
+  repeated string learning_item_ids = 4;
+}
+
+message PlaylistResponse {
+  string playlist_id = 1;
+  string title = 2;
+  int32 item_count = 3;
+}

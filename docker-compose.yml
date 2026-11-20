@@ -1,0 +1,293 @@
+services:
+  angular-builder:
+    build:
+      context: ./web/binaq-ui
+      dockerfile: Dockerfile
+    container_name: binaq-angular-builder
+    networks:
+      - binaq-network
+    volumes:
+      - angular_static:/var/www/angular
+
+  media-volume-init:
+    image: alpine:3.20
+    container_name: binaq-media-volume-init
+    command: ["sh", "-c", "mkdir -p /app/storage/media/raw && chown -R 1002:1001 /app/storage/media && chmod -R 775 /app/storage/media"]
+    volumes:
+      - media_storage:/app/storage/media
+
+  nginx:
+    image: nginx:1.27-alpine
+    container_name: binaq-nginx
+    ports:
+      - "80:80"
+    volumes:
+      - ./infra/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - angular_static:/var/www/angular:ro
+    networks:
+      - binaq-network
+    depends_on:
+      angular-builder:
+        condition: service_completed_successfully
+      edge-gateway:
+        condition: service_started
+      media-server:
+        condition: service_started
+      keycloak:
+        condition: service_started
+
+  postgres:
+    image: pgvector/pgvector:pg17
+    container_name: binaq-postgres
+    environment:
+      POSTGRES_USER: binaq_admin
+      POSTGRES_PASSWORD: binaq_dev_password
+    networks:
+      - binaq-network
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./infra/postgres/init-databases.sql:/docker-entrypoint-initdb.d/init-databases.sql
+
+  redis:
+    image: redis:7.4-alpine
+    container_name: binaq-redis
+    command: redis-server --requirepass pwd
+    networks:
+      - binaq-network
+    ports:
+      - "6379:6379"
+
+  rabbitmq:
+    image: rabbitmq:3.13-management
+    container_name: binaq-rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: binaq
+      RABBITMQ_DEFAULT_PASS: binaq_dev_password
+    networks:
+      - binaq-network
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.2
+    container_name: binaq-keycloak
+    command: start-dev --http-relative-path=/auth --import-realm
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://postgres:5432/binaq_keycloak
+      KC_DB_USERNAME: binaq_admin
+      KC_DB_PASSWORD: binaq_dev_password
+      KEYCLOAK_ADMIN: admin
+      KEYCLOAK_ADMIN_PASSWORD: admin
+      KC_HOSTNAME: http://localhost/auth
+      KC_HOSTNAME_STRICT: "false"
+      KC_PROXY_HEADERS: xforwarded
+    networks:
+      - binaq-network
+    volumes:
+      - ./infra/keycloak/binaq-realm.json:/opt/keycloak/data/import/realm-export.json:ro
+    ports:
+      - "8080:8080"
+    depends_on:
+      - postgres
+
+  vault:
+    image: hashicorp/vault:1.18
+    container_name: binaq-vault
+    cap_add:
+      - IPC_LOCK
+    environment:
+      VAULT_DEV_ROOT_TOKEN_ID: binaq-dev-root-token
+      VAULT_DEV_LISTEN_ADDRESS: 0.0.0.0:8200
+    networks:
+      - binaq-network
+    ports:
+      - "8200:8200"
+
+  lms-core:
+    build:
+      context: .
+      dockerfile: services/lms-core-service/Dockerfile
+    container_name: binaq-lms-core
+    environment:
+      VAULT_ADDR: http://vault:8200
+      VAULT_TOKEN: binaq-dev-root-token
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+    ports:
+      - "50051:50051"
+    networks:
+      - binaq-network
+    depends_on:
+      - postgres
+      - rabbitmq
+      - vault
+
+  lxp-overlay:
+    build:
+      context: .
+      dockerfile: services/lxp-overlay-service/Dockerfile
+    container_name: binaq-lxp-overlay
+    environment:
+      VAULT_ADDR: http://vault:8200
+      VAULT_TOKEN: binaq-dev-root-token
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+    ports:
+      - "50052:50052"
+    networks:
+      - binaq-network
+    depends_on:
+      - postgres
+      - rabbitmq
+      - vault
+
+  media-server:
+    build:
+      context: .
+      dockerfile: services/media-server-service/Dockerfile
+    container_name: binaq-media-server
+    environment:
+      VAULT_ADDR: http://vault:8200
+      VAULT_TOKEN: binaq-dev-root-token
+      CDN_BASE_URL: http://localhost/stream
+      SIGNALING_HOST: ws://localhost
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+      KC_JWK_SET_URI: http://keycloak:8080/auth/realms/binaq/protocol/openid-connect/certs
+    volumes:
+      - media_storage:/app/storage/media
+    ports:
+      - "50053:50053"
+      - "8090:8090"
+      - "8443:8443/tcp"
+      - "8443:8443/udp"
+    networks:
+      - binaq-network
+    depends_on:
+      - rabbitmq
+      - vault
+
+  composition-layer:
+    image: binaq/composition-layer:latest
+    container_name: binaq-composition-layer
+    volumes:
+      - media_storage:/app/storage/media
+    environment:
+      SERVER_PORT: 8081
+      JAVA_TOOL_OPTIONS: "-XX:MaxDirectMemorySize=256m"
+      VAULT_ADDR: http://vault:8200
+      VAULT_TOKEN: binaq-dev-root-token
+      LMS_CORE_GRPC_TARGET: static://lms-core:50051
+      LXP_OVERLAY_GRPC_TARGET: static://lxp-overlay:50052
+      MEDIA_SERVER_GRPC_TARGET: static://media-server:50053
+      KC_ISSUER_URI: http://localhost/auth/realms/binaq
+      KC_JWK_SET_URI: http://keycloak:8080/auth/realms/binaq/protocol/openid-connect/certs
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      RABBITMQ_HOST: rabbitmq
+    networks:
+      - binaq-network
+    ports:
+      - "8081:8081"
+    depends_on:
+      media-volume-init:
+        condition: service_completed_successfully
+      lms-core:
+        condition: service_started
+      lxp-overlay:
+        condition: service_started
+      media-server:
+        condition: service_started
+      keycloak:
+        condition: service_started
+      vault:
+        condition: service_started
+
+  edge-gateway:
+    image: binaq/edge-gateway:latest
+    container_name: binaq-edge-gateway
+    environment:
+      VAULT_ADDR: http://vault:8200
+      VAULT_TOKEN: binaq-dev-root-token
+      COMPOSITION_URI: http://composition-layer:8081
+      MEDIA_SERVER_URI: http://media-server:8090
+      KC_ISSUER_URI: http://localhost/auth/realms/binaq
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      JAVA_TOOL_OPTIONS: "-XX:MaxDirectMemorySize=256m"
+      APP_LOGOUT_URL: http://localhost/auth/realms/binaq/protocol/openid-connect/logout
+      APP_POST_LOGOUT_REDIRECT_URI: http://localhost
+      redis-host: redis
+      redis-port: 6379
+      redis-secret: pwd
+    networks:
+      - binaq-network
+    ports:
+      - "8000:8000"
+    depends_on:
+      - composition-layer
+      - media-server
+      - redis
+      - keycloak
+      - vault
+
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.114.0
+    container_name: binaq-otel-collector
+    networks:
+      - binaq-network
+    volumes:
+      - ./infra/observability/otel-collector.yaml:/etc/otelcol-contrib/config.yaml:ro
+    ports:
+      - "4317:4317"   # OTLP gRPC (Rust & Go)
+      - "4318:4318"   # OTLP HTTP (Spring Boot)
+      - "8889:8889"   # Prometheus metrics exporter
+
+  tempo:
+    image: grafana/tempo:2.6.1
+    container_name: binaq-tempo
+    command: ["-config.file=/etc/tempo.yaml"]
+    networks:
+      - binaq-network
+    volumes:
+      - ./infra/observability/tempo.yaml:/etc/tempo.yaml:ro
+    ports:
+      - "3200:3200"
+
+  prometheus:
+    image: prom/prometheus:v3.0.1
+    container_name: binaq-prometheus
+    networks:
+      - binaq-network
+    volumes:
+      - ./infra/observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports:
+      - "9090:9090"
+
+  grafana:
+    image: grafana/grafana:11.3.0
+    container_name: binaq-grafana
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Admin
+    networks:
+      - binaq-network
+    volumes:
+      - ./infra/observability/grafana-datasources.yaml:/etc/grafana/provisioning/datasources/datasources.yaml:ro
+      - ./infra/observability/grafana-dashboards.yaml:/etc/grafana/provisioning/dashboards/dashboards.yaml:ro
+      - ./infra/observability/dashboards:/var/lib/grafana/dashboards:ro
+    ports:
+      - "3000:3000"
+    depends_on:
+      - prometheus
+      - tempo
+
+
+
+volumes:
+  postgres_data:
+  media_storage:
+  angular_static:
+
+networks:
+  binaq-network:
+    driver: bridge

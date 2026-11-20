@@ -1,0 +1,163 @@
+<section class="mt-8 rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
+      <div class="mb-4 flex items-center justify-between border-b border-slate-100 pb-3">
+        <div>
+          <h3 class="text-base font-bold text-slate-900">Lesson Q&amp;A &amp; Discussion</h3>
+          <p class="text-xs text-slate-500">
+            Ask questions, share code insights, or get verified answers from your instructor.
+          </p>
+        </div>
+        <span class="rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-700">
+          {{ comments().length }} {{ comments().length === 1 ? 'post' : 'posts' }}
+        </span>
+      </div>
+
+      <!-- New Top-Level Question Form -->
+      <form (ngSubmit)="postComment()" class="mb-6 space-y-2.5">
+        <textarea
+          name="newCommentBody"
+          [(ngModel)]="newCommentBody"
+          rows="3"
+          placeholder="Ask a question or start a discussion about this lesson..."
+          class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
+        ></textarea>
+        <div class="flex justify-end">
+          <button
+            type="submit"
+            [disabled]="posting() || !newCommentBody.trim()"
+            class="rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-indigo-500 disabled:opacity-50"
+          >
+            {{ posting() ? 'Posting...' : 'Post Question' }}
+          </button>
+        </div>
+      </form>
+
+      <!-- Threaded Discussions -->
+      @if (loading()) {
+        <p class="py-4 text-center text-xs text-slate-500">Loading discussion thread...</p>
+      } @else {
+        <div class="space-y-4">
+          @for (thread of topLevelComments(); track thread.id) {
+            <div
+              [class]="thread.isResolved ? 'border-emerald-200 bg-emerald-50/30' : 'border-slate-200 bg-slate-50/40'"
+              class="rounded-xl border p-4"
+            >
+              <!-- Parent Comment Header -->
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="flex items-center gap-2">
+                  <span class="text-xs font-bold text-slate-900">{{ thread.authorName }}</span>
+                  @if (thread.authorRole === 'INSTRUCTOR') {
+                    <span class="rounded bg-indigo-600 px-1.5 py-0.5 text-[10px] font-bold uppercase text-white">
+                      Instructor
+                    </span>
+                  }
+                  @if (thread.isResolved) {
+                    <span class="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
+                      &#10003; Resolved
+                    </span>
+                  }
+                  <span class="text-[11px] text-slate-400">{{ formatDate(thread.createdAt) }}</span>
+                </div>
+
+                <div class="flex items-center gap-2">
+                  @if (auth.canAuthor()) {
+                    <button
+                      type="button"
+                      (click)="toggleResolved(thread)"
+                      class="rounded border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                    >
+                      {{ thread.isResolved ? 'Reopen' : 'Mark Resolved' }}
+                    </button>
+                  }
+                  <button
+                    type="button"
+                    (click)="startReply(thread.id)"
+                    class="text-[11px] font-semibold text-indigo-600 hover:underline"
+                  >
+                    Reply
+                  </button>
+                  @if (auth.canAuthor() || thread.userId === auth.userId()) {
+                    <button
+                      type="button"
+                      (click)="deleteComment(thread.id)"
+                      class="text-[11px] font-semibold text-rose-600 hover:underline"
+                    >
+                      Delete
+                    </button>
+                  }
+                </div>
+              </div>
+
+              <!-- Parent Body -->
+              <p class="mt-2 whitespace-pre-wrap text-sm leading-relaxed text-slate-800">
+                {{ thread.body }}
+              </p>
+
+              <!-- Nested Replies -->
+              @if (repliesFor(thread.id).length > 0) {
+                <div class="mt-3 space-y-2.5 border-l-2 border-indigo-200 pl-4">
+                  @for (reply of repliesFor(thread.id); track reply.id) {
+                    <div class="rounded-lg border border-slate-200 bg-white p-3">
+                      <div class="flex items-center justify-between gap-2">
+                        <div class="flex items-center gap-2">
+                          <span class="text-xs font-bold text-slate-900">{{ reply.authorName }}</span>
+                          @if (reply.authorRole === 'INSTRUCTOR') {
+                            <span class="rounded bg-indigo-600 px-1.5 py-0.5 text-[10px] font-bold uppercase text-white">
+                              Instructor
+                            </span>
+                          }
+                          <span class="text-[11px] text-slate-400">{{ formatDate(reply.createdAt) }}</span>
+                        </div>
+
+                        @if (auth.canAuthor() || reply.userId === auth.userId()) {
+                          <button
+                            type="button"
+                            (click)="deleteComment(reply.id)"
+                            class="text-[11px] font-semibold text-rose-600 hover:underline"
+                          >
+                            Delete
+                          </button>
+                        }
+                      </div>
+                      <p class="mt-1.5 whitespace-pre-wrap text-xs leading-relaxed text-slate-700">
+                        {{ reply.body }}
+                      </p>
+                    </div>
+                  }
+                </div>
+              }
+
+              <!-- Inline Reply Box -->
+              @if (replyingToId() === thread.id) {
+                <form (ngSubmit)="postReply(thread.id)" class="mt-3 flex gap-2 pl-4">
+                  <input
+                    type="text"
+                    name="replyDraft"
+                    [(ngModel)]="replyDraft"
+                    placeholder="Write a reply..."
+                    class="flex-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs focus:border-indigo-500 focus:outline-none"
+                  />
+                  <button
+                    type="submit"
+                    [disabled]="posting() || !replyDraft.trim()"
+                    class="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-50"
+                  >
+                    Reply
+                  </button>
+                  <button
+                    type="button"
+                    (click)="replyingToId.set(null)"
+                    class="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-600 hover:bg-slate-50"
+                  >
+                    Cancel
+                  </button>
+                </form>
+              }
+            </div>
+          } @empty {
+            <p class="py-6 text-center text-xs text-slate-400">
+              No questions yet. Start the discussion above!
+            </p>
+          }
+        </div>
+      }
+    </section>
