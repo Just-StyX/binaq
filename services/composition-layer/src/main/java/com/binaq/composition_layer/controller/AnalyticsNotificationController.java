@@ -162,6 +162,110 @@ public class AnalyticsNotificationController {
                     courses));
         }).subscribeOn(Schedulers.boundedElastic());
     }
+
+    @PutMapping("/notifications/preferences")
+    public Mono<ResponseEntity<Map<String, Boolean>>> updateNotificationPreferences(
+            @AuthenticationPrincipal Jwt jwt,
+            @RequestBody NotificationPreferencesPayload body) {
+
+        RequestContext ctx = CompositeLayerUtils.buildContext(jwt);
+        String email = jwt.getClaimAsString("email");
+        final String resolvedEmail = (email != null && !email.isBlank()) ? email : "";
+
+        return Mono.fromCallable(() -> {
+            var resp = blockingStub.upsertNotificationPreferences(
+                    UpsertNotificationPreferencesRequest.newBuilder()
+                            .setCtx(ctx)
+                            .setEmail(resolvedEmail)
+                            .setEmailEnabled(body.emailEnabled())
+                            .setWeeklyDigestEnabled(body.weeklyDigestEnabled())
+                            .build());
+            return ResponseEntity.ok(Map.of("success", resp.getSuccess()));
+        }).subscribeOn(Schedulers.boundedElastic());
+    }
+
+    @PostMapping("/notifications/schedules")
+    @PreAuthorize("hasAnyRole('INSTRUCTOR', 'ADMIN', 'ADMINISTRATION')")
+    public Mono<ResponseEntity<ScheduledTaskDto>> scheduleTask(
+            @AuthenticationPrincipal Jwt jwt,
+            @RequestBody ScheduleTaskPayload body) {
+
+        RequestContext ctx = CompositeLayerUtils.buildContext(jwt);
+
+        return Mono.fromCallable(() -> {
+            var builder = ScheduleTaskRequest.newBuilder()
+                    .setCtx(ctx)
+                    .setCourseId(body.courseId() != null ? body.courseId() : "")
+                    .setTaskType(body.taskType() != null ? body.taskType() : "LIVE_CLASS_REMINDER")
+                    .setTitle(body.title() != null ? body.title() : "")
+                    .setMessage(body.message() != null ? body.message() : "")
+                    .setActionUrl(body.actionUrl() != null ? body.actionUrl() : "/dashboard")
+                    .setRunAtIso(body.runAtIso() != null ? body.runAtIso() : "")
+                    .setRecurrenceIntervalSeconds(body.recurrenceIntervalSeconds());
+
+            if (body.recipientEmails() != null) {
+                builder.addAllRecipientEmails(body.recipientEmails());
+            }
+            if (body.recipientUserIds() != null) {
+                builder.addAllRecipientUserIds(body.recipientUserIds());
+            }
+
+            var item = blockingStub.scheduleTask(builder.build());
+            return ResponseEntity.ok(toScheduledDto(item));
+        }).subscribeOn(Schedulers.boundedElastic());
+    }
+
+    @GetMapping("/notifications/schedules")
+    @PreAuthorize("hasAnyRole('INSTRUCTOR', 'ADMIN', 'ADMINISTRATION')")
+    public Mono<ResponseEntity<List<ScheduledTaskDto>>> listScheduledTasks(
+            @AuthenticationPrincipal Jwt jwt,
+            @RequestParam(required = false, defaultValue = "") String courseId) {
+
+        RequestContext ctx = CompositeLayerUtils.buildContext(jwt);
+
+        return Mono.fromCallable(() -> {
+            var resp = blockingStub.listScheduledTasks(ListScheduledTasksRequest.newBuilder()
+                    .setCtx(ctx)
+                    .setCourseId(courseId)
+                    .build());
+
+            List<ScheduledTaskDto> list = resp.getTasksList().stream()
+                    .map(this::toScheduledDto)
+                    .toList();
+            return ResponseEntity.ok(list);
+        }).subscribeOn(Schedulers.boundedElastic());
+    }
+
+    @DeleteMapping("/notifications/schedules/{taskId}")
+    @PreAuthorize("hasAnyRole('INSTRUCTOR', 'ADMIN', 'ADMINISTRATION')")
+    public Mono<ResponseEntity<Map<String, Boolean>>> cancelScheduledTask(
+            @AuthenticationPrincipal Jwt jwt,
+            @PathVariable String taskId) {
+
+        RequestContext ctx = CompositeLayerUtils.buildContext(jwt);
+
+        return Mono.fromCallable(() -> {
+            var resp = blockingStub.cancelScheduledTask(CancelScheduledTaskRequest.newBuilder()
+                    .setCtx(ctx)
+                    .setTaskId(taskId)
+                    .build());
+            return ResponseEntity.ok(Map.of("success", resp.getSuccess()));
+        }).subscribeOn(Schedulers.boundedElastic());
+    }
+
+    private ScheduledTaskDto toScheduledDto(ScheduledTaskItem item) {
+        return new ScheduledTaskDto(
+                item.getId(),
+                item.getCourseId(),
+                item.getTaskType(),
+                item.getTitle(),
+                item.getMessage(),
+                item.getActionUrl(),
+                item.getRunAt(),
+                item.getRecurrenceIntervalSeconds(),
+                item.getStatus());
+    }
+
     private NotificationDto toDto(NotificationItem item) {
         return new NotificationDto(
                 item.getId(),

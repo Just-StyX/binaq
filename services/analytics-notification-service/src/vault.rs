@@ -16,6 +16,11 @@ struct VaultKvV2Data {
 pub struct ServiceSecrets {
     pub database_url: String,
     pub rabbitmq_url: String,
+    pub smtp_host: String,
+    pub smtp_port: u16,
+    pub smtp_from: String,
+    pub smtp_user: Option<String>,
+    pub smtp_pass: Option<String>,
 }
 
 async fn read_kv_secret(
@@ -74,11 +79,34 @@ pub async fn load_secrets(
         .map(String::as_str)
         .unwrap_or("5672");
 
+        let smtp_host = secrets
+        .get("smtp-host")
+        .map(String::as_str)
+        .unwrap_or("mailpit")
+        .to_string();
+    let smtp_port: u16 = secrets
+        .get("smtp-port")
+        .and_then(|p| p.parse().ok())
+        .unwrap_or(1025);
+    let smtp_from = secrets
+        .get("smtp-from")
+        .map(String::as_str)
+        .unwrap_or("Binaq Learning <noreply@binaq.local>")
+        .to_string();
+    let smtp_user = secrets.get("smtp-user").filter(|s| !s.is_empty()).cloned();
+    let smtp_pass = secrets.get("smtp-pass").filter(|s| !s.is_empty()).cloned();
+
     Ok(ServiceSecrets {
         database_url: format!(
             "postgres://{}:{}@{}:{}/{}",
             db_user, db_pass, db_host, db_port, db_name
         ),
         rabbitmq_url: format!("amqp://{}:{}@{}:{}", rmq_user, rmq_pass, rmq_host, rmq_port),
+        smtp_host,
+        smtp_port,
+        smtp_from,
+        smtp_user,
+        smtp_pass,
     })
+
 }

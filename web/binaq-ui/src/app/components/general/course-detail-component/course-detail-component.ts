@@ -11,6 +11,8 @@ import { AuthStateService } from '../../binaq-utils/core/services/auth-state-ser
 import { InlineHlsPlayerComponent } from '../inline-hls-player-component/inline-hls-player-component';
 import { CourseGradeBookModalComponent } from '../course-grade-book-modal-component/course-grade-book-modal-component';
 import { LessonDiscussionComponent } from '../lesson-discussion-component/lesson-discussion-component';
+import { ScheduleReminderModalComponent } from '../schedule-reminder-modal-component/schedule-reminder-modal-component';
+import { OfficeHoursModalComponent } from '../office-hours-modal-component/office-hours-modal-component';
 
 export interface LessonDto {
   id: string;
@@ -51,6 +53,8 @@ export interface CourseDetailDto {
     InlineHlsPlayerComponent,
     CourseGradeBookModalComponent,
     LessonDiscussionComponent,
+    ScheduleReminderModalComponent,
+    OfficeHoursModalComponent,
   ],
   selector: 'binaq-course-detail-component',
   styleUrl: './course-detail-component.css',
@@ -69,6 +73,9 @@ export class CourseDetailComponent implements OnInit {
   readonly showEditCourse = signal(false);
   readonly saving = signal(false);
   readonly updatingProgress = signal(false);
+
+  showScheduleModal = signal(false);
+  showOfficeHours = signal(false);
 
   // Edit Course Modal Fields
   editCourseTitle = '';

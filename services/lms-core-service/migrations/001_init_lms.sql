@@ -72,3 +72,41 @@ CREATE TABLE IF NOT EXISTS lesson_comments (
 );
 CREATE INDEX IF NOT EXISTS idx_lesson_comments_lesson ON lesson_comments(lesson_id, created_at ASC);
 
+CREATE TABLE IF NOT EXISTS office_hour_slots (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    tenant_id UUID NOT NULL,
+    course_id UUID NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
+    instructor_id UUID NOT NULL,
+    instructor_name VARCHAR(255) NOT NULL DEFAULT 'Instructor',
+    starts_at TIMESTAMPTZ NOT NULL,
+    ends_at TIMESTAMPTZ NOT NULL,
+    notes TEXT NOT NULL DEFAULT '',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT chk_slot_time_order CHECK (ends_at > starts_at)
+);
+
+CREATE INDEX IF NOT EXISTS idx_office_hour_slots_course
+    ON office_hour_slots(tenant_id, course_id, starts_at ASC);
+
+CREATE TABLE IF NOT EXISTS office_hour_appointments (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    tenant_id UUID NOT NULL,
+    slot_id UUID NOT NULL REFERENCES office_hour_slots(id) ON DELETE CASCADE,
+    student_id UUID NOT NULL,
+    student_name VARCHAR(255) NOT NULL DEFAULT 'Student',
+    student_email VARCHAR(320) NOT NULL DEFAULT '',
+    agenda TEXT NOT NULL DEFAULT '',
+    room_id VARCHAR(128) NOT NULL,
+    status VARCHAR(32) NOT NULL DEFAULT 'BOOKED', -- 'BOOKED', 'CANCELLED', 'COMPLETED'
+    booked_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    cancelled_at TIMESTAMPTZ
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_active_appointment_per_slot
+    ON office_hour_appointments(slot_id)
+    WHERE status = 'BOOKED';
+
+CREATE INDEX IF NOT EXISTS idx_office_hour_appointments_student
+    ON office_hour_appointments(tenant_id, student_id, booked_at DESC);
+
+

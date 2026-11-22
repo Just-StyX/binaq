@@ -300,6 +300,16 @@ services:
       - prometheus
       - tempo
 
+  mailpit:
+    image: axllent/mailpit:latest
+    container_name: binaq-mailpit
+    ports:
+      - "1025:1025"
+      - "8025:8025"
+    networks:
+      - binaq-network
+
+
 
 
 volumes:

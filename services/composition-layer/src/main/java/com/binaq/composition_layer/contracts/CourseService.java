@@ -52,4 +52,10 @@ public interface CourseService {
     Mono<ResponseEntity<Map<String, Boolean>>> deleteLessonComment(Jwt jwt, String courseId, String lessonId, String commentId);
 
     Mono<ResponseEntity<byte[]>> downloadCertificate(Jwt jwt, String courseId);
+    Mono<ResponseEntity<List<OfficeHourSlotDto>>> listOfficeHourSlots(Jwt jwt, String courseId);
+    Mono<ResponseEntity<OfficeHourSlotDto>> createOfficeHourSlot(Jwt jwt, String courseId, CreateOfficeHourSlotPayload body);
+    Mono<ResponseEntity<Map<String, Boolean>>> deleteOfficeHourSlot(Jwt jwt, String courseId, String slotId);
+    Mono<ResponseEntity<OfficeHourAppointmentDto>> bookOfficeHourSlot(Jwt jwt, String courseId, String slotId, BookOfficeHourPayload body);
+    Mono<ResponseEntity<Map<String, Boolean>>> cancelOfficeHourAppointment(Jwt jwt, String courseId, String appointmentId);
+
 }

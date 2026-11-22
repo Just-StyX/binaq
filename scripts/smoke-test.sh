@@ -187,6 +187,132 @@ if [[ "${WS_STATUS}" != "101" ]]; then
   exit 1
 fi
 
+# curl -fsS -X DELETE "${BASE_URL}/api/v1/courses/${COURSE_ID}" \
+#   -b "${INST_COOKIES}" \
+#   -H "Authorization: Bearer ${INST_TOKEN}" \
+#   -H "X-XSRF-TOKEN: ${INST_XSRF}" > /dev/null
+# echo "  -> OK: WebSocket signaling upgraded (101) & test course cleaned up"
+
+# 9. Verify Email Preferences, Scheduled Reminders & Mailpit Delivery
+echo "[9/11] Verifying Email Preferences, Task Scheduling & Mailpit SMTP delivery..."
+curl -fsS -X PUT "${BASE_URL}/api/v1/notifications/preferences" \
+  -b "${STUD_COOKIES}" \
+  -H "Authorization: Bearer ${STUD_TOKEN}" \
+  -H "X-XSRF-TOKEN: ${STUD_XSRF}" \
+  -H "Content-Type: application/json" \
+  -d '{"emailEnabled":true,"weeklyDigestEnabled":true}' > /dev/null
+
+PAST_ISO=$(python3 -c "from datetime import datetime, timezone, timedelta; print((datetime.now(timezone.utc) - timedelta(seconds=5)).strftime('%Y-%m-%dT%H:%M:%SZ'))")
+FUTURE_ISO=$(python3 -c "from datetime import datetime, timezone, timedelta; print((datetime.now(timezone.utc) + timedelta(hours=2)).strftime('%Y-%m-%dT%H:%M:%SZ'))")
+
+curl -fsS -X POST "${BASE_URL}/api/v1/notifications/schedules" \
+  -b "${INST_COOKIES}" \
+  -H "Authorization: Bearer ${INST_TOKEN}" \
+  -H "X-XSRF-TOKEN: ${INST_XSRF}" \
+  -H "Content-Type: application/json" \
+  -d "{
+    \"courseId\":\"${COURSE_ID}\",
+    \"taskType\":\"LIVE_CLASS_REMINDER\",
+    \"title\":\"Smoke Test Live Session Reminder\",
+    \"message\":\"Automated reminder test\",
+    \"actionUrl\":\"/live/course-${COURSE_ID}\",
+    \"recipientEmails\":[\"smoke-recipient@binaq.local\"],
+    \"recipientUserIds\":[],
+    \"runAtIso\":\"${PAST_ISO}\",
+    \"recurrenceIntervalSeconds\":0
+  }" > /dev/null
+
+FUTURE_TASK_ID=$(curl -fsS -X POST "${BASE_URL}/api/v1/notifications/schedules" \
+  -b "${INST_COOKIES}" \
+  -H "Authorization: Bearer ${INST_TOKEN}" \
+  -H "X-XSRF-TOKEN: ${INST_XSRF}" \
+  -H "Content-Type: application/json" \
+  -d "{
+    \"courseId\":\"${COURSE_ID}\",
+    \"taskType\":\"COURSE_ANNOUNCEMENT\",
+    \"title\":\"Future Cancellable Reminder\",
+    \"message\":\"Will be cancelled\",
+    \"actionUrl\":\"/courses/${COURSE_ID}\",
+    \"recipientEmails\":[\"smoke-recipient@binaq.local\"],
+    \"recipientUserIds\":[],
+    \"runAtIso\":\"${FUTURE_ISO}\",
+    \"recurrenceIntervalSeconds\":0
+  }" | python3 -c "import sys,json; print(json.load(sys.stdin)['id'])")
+
+curl -fsS -X DELETE "${BASE_URL}/api/v1/notifications/schedules/${FUTURE_TASK_ID}" \
+  -b "${INST_COOKIES}" \
+  -H "Authorization: Bearer ${INST_TOKEN}" \
+  -H "X-XSRF-TOKEN: ${INST_XSRF}" > /dev/null
+
+MAILPIT_OK=0
+for i in $(seq 1 9); do
+  if curl -fsS "http://localhost:8025/api/v1/messages" | grep -q "Smoke Test Live Session Reminder"; then
+    MAILPIT_OK=1
+    break
+  fi
+  sleep 2
+done
+
+if [[ "${MAILPIT_OK}" != "1" ]]; then
+  echo "  -> FAIL: Scheduled email did not arrive in Mailpit within 18s"
+  exit 1
+fi
+echo "  -> OK: Email preferences saved, scheduler executed due task, Mailpit received email & future task cancelled"
+
+# 10. Verify 1-on-1 Office Hours Slot Creation, Booking, Double-Book Conflict & Cancellation
+echo "[10/11] Verifying 1-on-1 Office Hours booking & conflict protection..."
+SLOT_START=$(python3 -c "from datetime import datetime, timezone, timedelta; print((datetime.now(timezone.utc) + timedelta(hours=4)).strftime('%Y-%m-%dT%H:%M:%SZ'))")
+SLOT_END=$(python3 -c "from datetime import datetime, timezone, timedelta; print((datetime.now(timezone.utc) + timedelta(hours=4, minutes=30)).strftime('%Y-%m-%dT%H:%M:%SZ'))")
+
+SLOT_ID=$(curl -fsS -X POST "${BASE_URL}/api/v1/courses/${COURSE_ID}/office-hours" \
+  -b "${INST_COOKIES}" \
+  -H "Authorization: Bearer ${INST_TOKEN}" \
+  -H "X-XSRF-TOKEN: ${INST_XSRF}" \
+  -H "Content-Type: application/json" \
+  -d "{\"startsAtIso\":\"${SLOT_START}\",\"endsAtIso\":\"${SLOT_END}\",\"notes\":\"Smoke test office hours\"}" \
+  | python3 -c "import sys,json; print(json.load(sys.stdin)['id'])")
+
+APPT_ID=$(curl -fsS -X POST "${BASE_URL}/api/v1/courses/${COURSE_ID}/office-hours/${SLOT_ID}/book" \
+  -b "${STUD_COOKIES}" \
+  -H "Authorization: Bearer ${STUD_TOKEN}" \
+  -H "X-XSRF-TOKEN: ${STUD_XSRF}" \
+  -H "Content-Type: application/json" \
+  -d '{"agenda":"Review distributed consensus"}' \
+  | python3 -c "import sys,json; print(json.load(sys.stdin)['id'])")
+
+CONFLICT_STATUS=$(curl -s -o /dev/null -w "%{http_code}" -X POST "${BASE_URL}/api/v1/courses/${COURSE_ID}/office-hours/${SLOT_ID}/book" \
+  -b "${STUD_COOKIES}" \
+  -H "Authorization: Bearer ${STUD_TOKEN}" \
+  -H "X-XSRF-TOKEN: ${STUD_XSRF}" \
+  -H "Content-Type: application/json" \
+  -d '{"agenda":"Duplicate booking"}')
+
+if [[ "${CONFLICT_STATUS}" != "409" ]]; then
+  echo "  -> FAIL: Expected 409 Conflict on duplicate slot booking, got ${CONFLICT_STATUS}"
+  exit 1
+fi
+
+curl -fsS -X DELETE "${BASE_URL}/api/v1/courses/${COURSE_ID}/office-hours/appointments/${APPT_ID}" \
+  -b "${STUD_COOKIES}" \
+  -H "Authorization: Bearer ${STUD_TOKEN}" \
+  -H "X-XSRF-TOKEN: ${STUD_XSRF}" > /dev/null
+echo "  -> OK: Office hours slot created, booked, double-book blocked (409) & cancelled"
+
+# 11. Verify Go Media Server WebSocket Signaling Upgrade & Final Cleanup
+echo "[11/11] Verifying Go media-server WebSocket upgrade & cleaning up test course..."
+WS_STATUS=$(curl -s --max-time 2 -o /dev/null -w "%{http_code}" \
+  -H "Authorization: Bearer ${INST_TOKEN}" \
+  -H "Connection: Upgrade" \
+  -H "Upgrade: websocket" \
+  -H "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==" \
+  -H "Sec-WebSocket-Version: 13" \
+  "${BASE_URL}/ws/live?session_id=smoke-room" || true)
+
+if [[ "${WS_STATUS}" != "101" ]]; then
+  echo "  -> FAIL: Expected 101 Switching Protocols from Go WebRTC SFU, got ${WS_STATUS}"
+  exit 1
+fi
+
 curl -fsS -X DELETE "${BASE_URL}/api/v1/courses/${COURSE_ID}" \
   -b "${INST_COOKIES}" \
   -H "Authorization: Bearer ${INST_TOKEN}" \
@@ -194,5 +320,6 @@ curl -fsS -X DELETE "${BASE_URL}/api/v1/courses/${COURSE_ID}" \
 echo "  -> OK: WebSocket signaling upgraded (101) & test course cleaned up"
 
 echo "=================================================="
-echo " ALL 9 SMOKE TEST STAGES PASSED!"
+echo " ALL 11 SMOKE TEST STAGES PASSED!"
 echo "=================================================="
+

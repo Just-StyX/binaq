@@ -35,6 +35,68 @@ service LmsCoreService {
 
   // Student Performance Tracker
   rpc GetLearnerPerformance (GetLearnerPerformanceRequest) returns (LearnerPerformanceResponse);
+
+  // 1-on-1 Instructor Office Hours & Appointment Booking
+  rpc CreateOfficeHourSlot (CreateOfficeHourSlotRequest) returns (OfficeHourSlotItem);
+  rpc ListOfficeHourSlots (ListOfficeHourSlotsRequest) returns (ListOfficeHourSlotsResponse);
+  rpc DeleteOfficeHourSlot (DeleteEntityRequest) returns (MutateResponse);
+  rpc BookOfficeHourSlot (BookOfficeHourSlotRequest) returns (OfficeHourAppointmentItem);
+  rpc CancelOfficeHourAppointment (CancelOfficeHourAppointmentRequest) returns (MutateResponse);
+}
+
+message CreateOfficeHourSlotRequest {
+  binaq.common.v1.RequestContext ctx = 1;
+  string course_id = 2;
+  string instructor_name = 3;
+  string starts_at_iso = 4;
+  string ends_at_iso = 5;
+  string notes = 6;
+}
+
+message OfficeHourAppointmentItem {
+  string id = 1;
+  string slot_id = 2;
+  string student_id = 3;
+  string student_name = 4;
+  string student_email = 5;
+  string agenda = 6;
+  string room_id = 7;
+  string status = 8;
+  string booked_at = 9;
+}
+
+message OfficeHourSlotItem {
+  string id = 1;
+  string course_id = 2;
+  string instructor_id = 3;
+  string instructor_name = 4;
+  string starts_at = 5;
+  string ends_at = 6;
+  string notes = 7;
+  bool is_booked = 8;
+  optional OfficeHourAppointmentItem appointment = 9;
+}
+
+message ListOfficeHourSlotsRequest {
+  binaq.common.v1.RequestContext ctx = 1;
+  string course_id = 2;
+}
+
+message ListOfficeHourSlotsResponse {
+  repeated OfficeHourSlotItem slots = 1;
+}
+
+message BookOfficeHourSlotRequest {
+  binaq.common.v1.RequestContext ctx = 1;
+  string slot_id = 2;
+  string student_name = 3;
+  string student_email = 4;
+  string agenda = 5;
+}
+
+message CancelOfficeHourAppointmentRequest {
+  binaq.common.v1.RequestContext ctx = 1;
+  string appointment_id = 2;
 }
 
 message GetLearnerPerformanceRequest {

@@ -26,7 +26,7 @@ use binaq::lms::v1::{
 };
 
 use crate::binaq::lms::v1::{
-    AddLessonRequest, AddLessonResponse, AttachmentItem, CatalogCourseSummary, CourseGradebookResponse, CoursePerformanceItem, CreateCourseRequest, CreateCourseResponse, CreateLessonCommentRequest, DeleteEntityRequest, EnrollUserRequest, EnrollUserResponse, GetCourseGradebookRequest, GetLearnerPerformanceRequest, LearnerPerformanceResponse, Lesson, LessonCommentItem, LessonGradeItem, ListLessonCommentsRequest, ListLessonCommentsResponse, ListPublishedCoursesRequest, ListPublishedCoursesResponse, Module, MutateResponse, QuizOption, QuizQuestion, StudentGradebookRow, ToggleCommentResolvedRequest, UpdateCourseRequest, UpdateLessonRequest, UpdateModuleRequest,
+    AddLessonRequest, AddLessonResponse, AttachmentItem, BookOfficeHourSlotRequest, CancelOfficeHourAppointmentRequest, CatalogCourseSummary, CourseGradebookResponse, CoursePerformanceItem, CreateCourseRequest, CreateCourseResponse, CreateLessonCommentRequest, CreateOfficeHourSlotRequest, DeleteEntityRequest, EnrollUserRequest, EnrollUserResponse, GetCourseGradebookRequest, GetLearnerPerformanceRequest, LearnerPerformanceResponse, Lesson, LessonCommentItem, LessonGradeItem, ListLessonCommentsRequest, ListLessonCommentsResponse, ListOfficeHourSlotsRequest, ListOfficeHourSlotsResponse, ListPublishedCoursesRequest, ListPublishedCoursesResponse, Module, MutateResponse, OfficeHourAppointmentItem, OfficeHourSlotItem, QuizOption, QuizQuestion, StudentGradebookRow, ToggleCommentResolvedRequest, UpdateCourseRequest, UpdateLessonRequest, UpdateModuleRequest,
 };
 
 #[derive(FromRow)]
@@ -1402,6 +1402,330 @@ impl LmsCoreService for LmsServiceImpl {
             total_quizzes_taken,
             courses: course_items,
         }))
+    }
+
+    #[tracing::instrument(skip(self, request))]
+    async fn create_office_hour_slot(
+        &self,
+        request: Request<CreateOfficeHourSlotRequest>,
+    ) -> Result<Response<OfficeHourSlotItem>, Status> {
+        crate::telemetry::attach_parent_trace(request.metadata());
+        let req = request.into_inner();
+        let ctx = req
+            .ctx
+            .ok_or_else(|| Status::invalid_argument("Missing RequestContext"))?;
+
+        let tenant_id = Uuid::parse_str(&ctx.tenant_id)
+            .map_err(|_| Status::invalid_argument("Invalid tenant_id"))?;
+        let instructor_id = Uuid::parse_str(&ctx.user_id)
+            .map_err(|_| Status::invalid_argument("Invalid user_id"))?;
+        let course_id = Uuid::parse_str(&req.course_id)
+            .map_err(|_| Status::invalid_argument("Invalid course_id"))?;
+
+        let starts_at = chrono::DateTime::parse_from_rfc3339(req.starts_at_iso.trim())
+            .map_err(|_| Status::invalid_argument("starts_at_iso must be valid RFC-3339 timestamp"))?
+            .with_timezone(&chrono::Utc);
+        let ends_at = chrono::DateTime::parse_from_rfc3339(req.ends_at_iso.trim())
+            .map_err(|_| Status::invalid_argument("ends_at_iso must be valid RFC-3339 timestamp"))?
+            .with_timezone(&chrono::Utc);
+
+        if ends_at <= starts_at {
+            return Err(Status::invalid_argument("ends_at must be after starts_at"));
+        }
+
+        let slot_id = Uuid::new_v4();
+        let instructor_name = if req.instructor_name.trim().is_empty() {
+            "Instructor".to_string()
+        } else {
+            req.instructor_name.trim().to_string()
+        };
+
+        let (starts_str, ends_str): (String, String) = sqlx::query_as(
+            r#"
+            INSERT INTO office_hour_slots (id, tenant_id, course_id, instructor_id, instructor_name, starts_at, ends_at, notes)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+            RETURNING
+                to_char(starts_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+                to_char(ends_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
+            "#,
+        )
+        .bind(slot_id)
+        .bind(tenant_id)
+        .bind(course_id)
+        .bind(instructor_id)
+        .bind(&instructor_name)
+        .bind(starts_at)
+        .bind(ends_at)
+        .bind(req.notes.trim())
+        .fetch_one(&self.db)
+        .await
+        .map_err(|e| Status::internal(e.to_string()))?;
+
+        Ok(Response::new(OfficeHourSlotItem {
+            id: slot_id.to_string(),
+            course_id: course_id.to_string(),
+            instructor_id: instructor_id.to_string(),
+            instructor_name,
+            starts_at: starts_str,
+            ends_at: ends_str,
+            notes: req.notes.trim().to_string(),
+            is_booked: false,
+            appointment: None,
+        }))
+    }
+
+    #[tracing::instrument(skip(self, request))]
+    async fn list_office_hour_slots(
+        &self,
+        request: Request<ListOfficeHourSlotsRequest>,
+    ) -> Result<Response<ListOfficeHourSlotsResponse>, Status> {
+        crate::telemetry::attach_parent_trace(request.metadata());
+        let req = request.into_inner();
+        let ctx = req
+            .ctx
+            .ok_or_else(|| Status::invalid_argument("Missing RequestContext"))?;
+
+        let tenant_id = Uuid::parse_str(&ctx.tenant_id)
+            .map_err(|_| Status::invalid_argument("Invalid tenant_id"))?;
+        let course_id = Uuid::parse_str(&req.course_id)
+            .map_err(|_| Status::invalid_argument("Invalid course_id"))?;
+
+        let rows = sqlx::query_as::<
+            _,
+            (
+                Uuid,
+                Uuid,
+                String,
+                String,
+                String,
+                String,
+                Option<Uuid>,
+                Option<Uuid>,
+                Option<String>,
+                Option<String>,
+                Option<String>,
+                Option<String>,
+                Option<String>,
+                Option<String>,
+            ),
+        >(
+            r#"
+            SELECT
+                s.id,
+                s.instructor_id,
+                s.instructor_name,
+                to_char(s.starts_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+                to_char(s.ends_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+                s.notes,
+                a.id,
+                a.student_id,
+                a.student_name,
+                a.student_email,
+                a.agenda,
+                a.room_id,
+                a.status,
+                to_char(a.booked_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
+            FROM office_hour_slots s
+            LEFT JOIN office_hour_appointments a
+                ON a.slot_id = s.id AND a.status = 'BOOKED'
+            WHERE s.tenant_id = $1
+              AND s.course_id = $2
+              AND s.ends_at >= NOW() - INTERVAL '1 hour'
+            ORDER BY s.starts_at ASC
+            "#,
+        )
+        .bind(tenant_id)
+        .bind(course_id)
+        .fetch_all(&self.db)
+        .await
+        .map_err(|e| Status::internal(e.to_string()))?;
+
+        let slots = rows
+            .into_iter()
+            .map(
+                |(
+                    slot_id,
+                    instructor_id,
+                    instructor_name,
+                    starts_at,
+                    ends_at,
+                    notes,
+                    appt_id,
+                    student_id,
+                    student_name,
+                    student_email,
+                    agenda,
+                    room_id,
+                    appt_status,
+                    booked_at,
+                )| {
+                    let is_booked = appt_id.is_some();
+                    let appointment = appt_id.map(|aid| OfficeHourAppointmentItem {
+                        id: aid.to_string(),
+                        slot_id: slot_id.to_string(),
+                        student_id: student_id.map(|u| u.to_string()).unwrap_or_default(),
+                        student_name: student_name.unwrap_or_default(),
+                        student_email: student_email.unwrap_or_default(),
+                        agenda: agenda.unwrap_or_default(),
+                        room_id: room_id.unwrap_or_default(),
+                        status: appt_status.unwrap_or_else(|| "BOOKED".to_string()),
+                        booked_at: booked_at.unwrap_or_default(),
+                    });
+
+                    OfficeHourSlotItem {
+                        id: slot_id.to_string(),
+                        course_id: course_id.to_string(),
+                        instructor_id: instructor_id.to_string(),
+                        instructor_name,
+                        starts_at,
+                        ends_at,
+                        notes,
+                        is_booked,
+                        appointment,
+                    }
+                },
+            )
+            .collect();
+
+        Ok(Response::new(ListOfficeHourSlotsResponse { slots }))
+    }
+
+    #[tracing::instrument(skip(self, request))]
+    async fn delete_office_hour_slot(
+        &self,
+        request: Request<DeleteEntityRequest>,
+    ) -> Result<Response<MutateResponse>, Status> {
+        crate::telemetry::attach_parent_trace(request.metadata());
+        let req = request.into_inner();
+        let ctx = req
+            .ctx
+            .ok_or_else(|| Status::invalid_argument("Missing RequestContext"))?;
+        let tenant_id = Uuid::parse_str(&ctx.tenant_id)
+            .map_err(|_| Status::invalid_argument("Invalid tenant_id"))?;
+        let slot_id = Uuid::parse_str(&req.id)
+            .map_err(|_| Status::invalid_argument("Invalid slot_id"))?;
+
+        sqlx::query("DELETE FROM office_hour_slots WHERE id = $1 AND tenant_id = $2")
+            .bind(slot_id)
+            .bind(tenant_id)
+            .execute(&self.db)
+            .await
+            .map_err(|e| Status::internal(e.to_string()))?;
+
+        Ok(Response::new(MutateResponse { success: true }))
+    }
+
+    #[tracing::instrument(skip(self, request))]
+    async fn book_office_hour_slot(
+        &self,
+        request: Request<BookOfficeHourSlotRequest>,
+    ) -> Result<Response<OfficeHourAppointmentItem>, Status> {
+        crate::telemetry::attach_parent_trace(request.metadata());
+        let req = request.into_inner();
+        let ctx = req
+            .ctx
+            .ok_or_else(|| Status::invalid_argument("Missing RequestContext"))?;
+
+        let tenant_id = Uuid::parse_str(&ctx.tenant_id)
+            .map_err(|_| Status::invalid_argument("Invalid tenant_id"))?;
+        let student_id = Uuid::parse_str(&ctx.user_id)
+            .map_err(|_| Status::invalid_argument("Invalid user_id"))?;
+        let slot_id = Uuid::parse_str(&req.slot_id)
+            .map_err(|_| Status::invalid_argument("Invalid slot_id"))?;
+
+        // Verify slot exists and belongs to this tenant
+        let exists: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM office_hour_slots WHERE id = $1 AND tenant_id = $2)",
+        )
+        .bind(slot_id)
+        .bind(tenant_id)
+        .fetch_one(&self.db)
+        .await
+        .map_err(|e| Status::internal(e.to_string()))?;
+
+        if !exists {
+            return Err(Status::not_found("Office hour slot not found"));
+        }
+
+        let appt_id = Uuid::new_v4();
+        let room_id = format!("office-{}", appt_id);
+        let student_name = if req.student_name.trim().is_empty() {
+            "Learner".to_string()
+        } else {
+            req.student_name.trim().to_string()
+        };
+
+                let insert_res = sqlx::query_scalar::<_, String>(
+            r#"
+            INSERT INTO office_hour_appointments
+                (id, tenant_id, slot_id, student_id, student_name, student_email, agenda, room_id, status)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'BOOKED')
+            RETURNING to_char(booked_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
+            "#,
+        )
+        .bind(appt_id)
+        .bind(tenant_id)
+        .bind(slot_id)
+        .bind(student_id)
+        .bind(&student_name)
+        .bind(req.student_email.trim())
+        .bind(req.agenda.trim())
+        .bind(&room_id)
+        .fetch_one(&self.db)
+        .await;
+
+        let booked_at = match insert_res {
+            Ok(ts) => ts,
+            Err(sqlx::Error::Database(db_err)) if db_err.is_unique_violation() => {
+                return Err(Status::already_exists(
+                    "This office hour slot has already been booked",
+                ));
+            }
+            Err(e) => return Err(Status::internal(e.to_string())),
+        };
+
+        Ok(Response::new(OfficeHourAppointmentItem {
+            id: appt_id.to_string(),
+            slot_id: slot_id.to_string(),
+            student_id: student_id.to_string(),
+            student_name,
+            student_email: req.student_email.trim().to_string(),
+            agenda: req.agenda.trim().to_string(),
+            room_id,
+            status: "BOOKED".to_string(),
+            booked_at,
+        }))
+    }
+
+    #[tracing::instrument(skip(self, request))]
+    async fn cancel_office_hour_appointment(
+        &self,
+        request: Request<CancelOfficeHourAppointmentRequest>,
+    ) -> Result<Response<MutateResponse>, Status> {
+        crate::telemetry::attach_parent_trace(request.metadata());
+        let req = request.into_inner();
+        let ctx = req
+            .ctx
+            .ok_or_else(|| Status::invalid_argument("Missing RequestContext"))?;
+        let tenant_id = Uuid::parse_str(&ctx.tenant_id)
+            .map_err(|_| Status::invalid_argument("Invalid tenant_id"))?;
+        let appt_id = Uuid::parse_str(&req.appointment_id)
+            .map_err(|_| Status::invalid_argument("Invalid appointment_id"))?;
+
+        sqlx::query(
+            r#"
+            UPDATE office_hour_appointments
+            SET status = 'CANCELLED', cancelled_at = NOW()
+            WHERE id = $1 AND tenant_id = $2 AND status = 'BOOKED'
+            "#,
+        )
+        .bind(appt_id)
+        .bind(tenant_id)
+        .execute(&self.db)
+        .await
+        .map_err(|e| Status::internal(e.to_string()))?;
+
+        Ok(Response::new(MutateResponse { success: true }))
     }
 
 }

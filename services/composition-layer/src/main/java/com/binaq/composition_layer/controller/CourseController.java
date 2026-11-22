@@ -148,10 +148,39 @@ public class CourseController {
     }
 
     @GetMapping(value = "/{courseId}/certificate", produces = MediaType.APPLICATION_PDF_VALUE)
-    public Mono<ResponseEntity<byte[]>> downloadCertificate(
-            @AuthenticationPrincipal Jwt jwt,
-            @PathVariable String courseId) {
-
+    public Mono<ResponseEntity<byte[]>> downloadCertificate(@AuthenticationPrincipal Jwt jwt, @PathVariable String courseId) {
         return courseService.downloadCertificate(jwt, courseId);
     }
+
+    @GetMapping("/{courseId}/office-hours")
+    public Mono<ResponseEntity<List<OfficeHourSlotDto>>> listOfficeHourSlots(@AuthenticationPrincipal Jwt jwt, @PathVariable String courseId) {
+        return courseService.listOfficeHourSlots(jwt, courseId);
+    }
+
+    @PostMapping("/{courseId}/office-hours")
+    @PreAuthorize("hasAnyRole('INSTRUCTOR', 'ADMIN', 'ADMINISTRATION')")
+    public Mono<ResponseEntity<OfficeHourSlotDto>> createOfficeHourSlot(@AuthenticationPrincipal Jwt jwt, @PathVariable String courseId,
+            @RequestBody CreateOfficeHourSlotPayload body) {
+        return courseService.createOfficeHourSlot(jwt, courseId, body);
+    }
+
+    @DeleteMapping("/{courseId}/office-hours/{slotId}")
+    @PreAuthorize("hasAnyRole('INSTRUCTOR', 'ADMIN', 'ADMINISTRATION')")
+    public Mono<ResponseEntity<Map<String, Boolean>>> deleteOfficeHourSlot(@AuthenticationPrincipal Jwt jwt, @PathVariable String courseId,
+            @PathVariable String slotId) {
+        return courseService.deleteOfficeHourSlot(jwt, courseId, slotId);
+    }
+
+    @PostMapping("/{courseId}/office-hours/{slotId}/book")
+    public Mono<ResponseEntity<OfficeHourAppointmentDto>> bookOfficeHourSlot(@AuthenticationPrincipal Jwt jwt, @PathVariable String courseId,
+            @PathVariable String slotId, @RequestBody BookOfficeHourPayload body) {
+        return courseService.bookOfficeHourSlot(jwt, courseId, slotId, body);
+    }
+
+    @DeleteMapping("/{courseId}/office-hours/appointments/{appointmentId}")
+    public Mono<ResponseEntity<Map<String, Boolean>>> cancelOfficeHourAppointment(@AuthenticationPrincipal Jwt jwt, @PathVariable String courseId,
+            @PathVariable String appointmentId) {
+        return courseService.cancelOfficeHourAppointment(jwt, courseId, appointmentId);
+    }
+
 }

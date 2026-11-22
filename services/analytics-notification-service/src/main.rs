@@ -7,8 +7,13 @@ use tokio_stream::{wrappers::BroadcastStream, Stream, StreamExt};
 use tonic::{transport::Server, Request, Response, Status};
 use uuid::Uuid;
 
+mod mailer;
+mod scheduler;
 mod telemetry;
 mod vault;
+
+use mailer::Mailer;
+
 
 pub mod proto {
     pub mod common {
@@ -33,6 +38,8 @@ use proto::analytics::v1::{
     StreamNotificationsRequest,
 };
 
+use crate::proto::analytics::v1::{CancelScheduledTaskRequest, ListScheduledTasksRequest, ListScheduledTasksResponse, ScheduleTaskRequest, ScheduledTaskItem, UpsertNotificationPreferencesRequest};
+
 #[derive(Clone, Debug)]
 struct LiveNotification {
     tenant_id: String,
@@ -40,9 +47,10 @@ struct LiveNotification {
     item: NotificationItem,
 }
 
-struct AppState {
-    db: PgPool,
-    tx: broadcast::Sender<LiveNotification>,
+pub(crate) struct AppState {
+    pub db: PgPool,
+    pub tx: broadcast::Sender<LiveNotification>,
+    pub mailer: Mailer,
 }
 
 #[allow(dead_code)]
@@ -66,6 +74,18 @@ struct DomainEvent {
     quiz_score: f64,
     #[serde(default)]
     watch_time_seconds: i32,
+    #[serde(default)]
+    instructor_id: String,
+    #[serde(default)]
+    student_name: String,
+    #[serde(default)]
+    student_email: String,
+    #[serde(default)]
+    starts_at: String,
+    #[serde(default)]
+    room_url: String,
+    #[serde(default)]
+    agenda: String,
 }
 
 fn default_neg_one() -> f64 {
@@ -317,6 +337,232 @@ impl AnalyticsNotificationService for Arc<AppState> {
             top_courses,
         }))
     }
+
+     #[tracing::instrument(skip(self, request))]
+     async fn upsert_notification_preferences(
+         &self,
+         request: Request<UpsertNotificationPreferencesRequest>,
+     ) -> Result<Response<AckResponse>, Status> {
+         crate::telemetry::attach_parent_trace(request.metadata());
+         let req = request.into_inner();
+         let ctx = req.ctx.ok_or_else(|| Status::invalid_argument("Missing ctx"))?;
+         let tenant_id = Uuid::parse_str(&ctx.tenant_id)
+             .map_err(|_| Status::invalid_argument("Invalid tenant_id"))?;
+         let user_id = Uuid::parse_str(&ctx.user_id)
+             .map_err(|_| Status::invalid_argument("Invalid user_id"))?;
+    
+         sqlx::query(
+             r#"
+             INSERT INTO user_notification_preferences (tenant_id, user_id, email, email_enabled, weekly_digest_enabled, updated_at)
+             VALUES ($1, $2, $3, $4, $5, NOW())
+             ON CONFLICT (tenant_id, user_id)
+             DO UPDATE SET
+                 email = EXCLUDED.email,
+                 email_enabled = EXCLUDED.email_enabled,
+                 weekly_digest_enabled = EXCLUDED.weekly_digest_enabled,
+                 updated_at = NOW()
+             "#,
+         )
+         .bind(tenant_id)
+         .bind(user_id)
+         .bind(req.email.trim())
+         .bind(req.email_enabled)
+         .bind(req.weekly_digest_enabled)
+         .execute(&self.db)
+         .await
+         .map_err(|e| Status::internal(e.to_string()))?;
+    
+         Ok(Response::new(AckResponse { success: true }))
+     }
+    
+     #[tracing::instrument(skip(self, request))]
+     async fn schedule_task(
+         &self,
+         request: Request<ScheduleTaskRequest>,
+     ) -> Result<Response<ScheduledTaskItem>, Status> {
+         crate::telemetry::attach_parent_trace(request.metadata());
+         let req = request.into_inner();
+         let ctx = req.ctx.ok_or_else(|| Status::invalid_argument("Missing ctx"))?;
+         let tenant_id = Uuid::parse_str(&ctx.tenant_id)
+             .map_err(|_| Status::invalid_argument("Invalid tenant_id"))?;
+         let created_by = Uuid::parse_str(&ctx.user_id)
+             .map_err(|_| Status::invalid_argument("Invalid user_id"))?;
+    
+         let course_uuid = if req.course_id.trim().is_empty() {
+             None
+         } else {
+             Some(
+                 Uuid::parse_str(req.course_id.trim())
+                     .map_err(|_| Status::invalid_argument("Invalid course_id"))?,
+             )
+         };
+    
+         let run_at_dt = chrono::DateTime::parse_from_rfc3339(req.run_at_iso.trim())
+             .map_err(|_| Status::invalid_argument("run_at_iso must be valid ISO-8601 / RFC-3339 timestamp"))?
+             .with_timezone(&chrono::Utc);
+    
+         let recipient_uuids: Vec<Uuid> = req
+             .recipient_user_ids
+             .iter()
+             .filter_map(|id| Uuid::parse_str(id.trim()).ok())
+             .collect();
+    
+         let recurrence_opt = if req.recurrence_interval_seconds > 0 {
+             Some(req.recurrence_interval_seconds)
+         } else {
+             None
+         };
+    
+         let task_id = Uuid::new_v4();
+         let task_type = if req.task_type.trim().is_empty() {
+             "LIVE_CLASS_REMINDER"
+         } else {
+             req.task_type.trim()
+         };
+         let action_url = if req.action_url.trim().is_empty() {
+             "/dashboard"
+         } else {
+             req.action_url.trim()
+         };
+    
+         let formatted_run_at: String = sqlx::query_scalar(
+             r#"
+             INSERT INTO scheduled_tasks (
+                 id, tenant_id, course_id, created_by_user_id, task_type,
+                 title, message, action_url, recipient_emails, recipient_user_ids,
+                 run_at, recurrence_interval_seconds
+             )
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+             RETURNING to_char(run_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
+             "#,
+         )
+         .bind(task_id)
+         .bind(tenant_id)
+         .bind(course_uuid)
+         .bind(created_by)
+         .bind(task_type)
+         .bind(req.title.trim())
+         .bind(req.message.trim())
+         .bind(action_url)
+         .bind(&req.recipient_emails)
+         .bind(&recipient_uuids)
+         .bind(run_at_dt)
+         .bind(recurrence_opt)
+         .fetch_one(&self.db)
+         .await
+         .map_err(|e| Status::internal(e.to_string()))?;
+    
+         Ok(Response::new(ScheduledTaskItem {
+             id: task_id.to_string(),
+             course_id: req.course_id,
+             task_type: task_type.to_string(),
+             title: req.title,
+             message: req.message,
+             action_url: action_url.to_string(),
+             run_at: formatted_run_at,
+             recurrence_interval_seconds: recurrence_opt.unwrap_or(0),
+             status: "PENDING".to_string(),
+         }))
+     }
+    
+     #[tracing::instrument(skip(self, request))]
+     async fn list_scheduled_tasks(
+         &self,
+         request: Request<ListScheduledTasksRequest>,
+     ) -> Result<Response<ListScheduledTasksResponse>, Status> {
+         crate::telemetry::attach_parent_trace(request.metadata());
+         let req = request.into_inner();
+         let ctx = req.ctx.ok_or_else(|| Status::invalid_argument("Missing ctx"))?;
+         let tenant_id = Uuid::parse_str(&ctx.tenant_id)
+             .map_err(|_| Status::invalid_argument("Invalid tenant_id"))?;
+    
+         let course_filter = Uuid::parse_str(req.course_id.trim()).ok();
+    
+         let rows = sqlx::query_as::<
+             _,
+             (
+                 Uuid,
+                 Option<Uuid>,
+                 String,
+                 String,
+                 String,
+                 String,
+                 String,
+                 Option<i32>,
+                 String,
+             ),
+         >(
+             r#"
+             SELECT
+                 id,
+                 course_id,
+                 task_type,
+                 title,
+                 message,
+                 action_url,
+                 to_char(run_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+                 recurrence_interval_seconds,
+                 status
+             FROM scheduled_tasks
+             WHERE tenant_id = $1
+               AND ($2::UUID IS NULL OR course_id = $2)
+             ORDER BY run_at DESC
+             LIMIT 50
+             "#,
+         )
+         .bind(tenant_id)
+         .bind(course_filter)
+         .fetch_all(&self.db)
+         .await
+         .map_err(|e| Status::internal(e.to_string()))?;
+    
+         let tasks = rows
+             .into_iter()
+             .map(
+    
+                 |(id, cid, task_type, title, message, action_url, run_at, rec_sec, status)| {
+                     ScheduledTaskItem {
+                         id: id.to_string(),
+                         course_id: cid.map(|u| u.to_string()).unwrap_or_default(),
+                         task_type,
+                         title,
+                         message,
+                         action_url,
+                         run_at,
+                         recurrence_interval_seconds: rec_sec.unwrap_or(0),
+                         status,
+                     }
+                 },
+             )
+             .collect();
+    
+         Ok(Response::new(ListScheduledTasksResponse { tasks }))
+     }
+    
+     #[tracing::instrument(skip(self, request))]
+     async fn cancel_scheduled_task(
+         &self,
+         request: Request<CancelScheduledTaskRequest>,
+     ) -> Result<Response<AckResponse>, Status> {
+         crate::telemetry::attach_parent_trace(request.metadata());
+         let req = request.into_inner();
+         let ctx = req.ctx.ok_or_else(|| Status::invalid_argument("Missing ctx"))?;
+         let tenant_id = Uuid::parse_str(&ctx.tenant_id)
+             .map_err(|_| Status::invalid_argument("Invalid tenant_id"))?;
+         let task_id = Uuid::parse_str(&req.task_id)
+             .map_err(|_| Status::invalid_argument("Invalid task_id"))?;
+    
+         sqlx::query(
+             "UPDATE scheduled_tasks SET status = 'CANCELLED' WHERE id = $1 AND tenant_id = $2 AND status = 'PENDING'",
+         )
+         .bind(task_id)
+         .bind(tenant_id)
+         .execute(&self.db)
+         .await
+         .map_err(|e| Status::internal(e.to_string()))?;
+    
+         Ok(Response::new(AckResponse { success: true }))
+     }
 }
 
 async fn insert_and_broadcast(
@@ -374,7 +620,7 @@ async fn run_rabbitmq_consumer(state: Arc<AppState>, amqp_url: String) {
         .await
         .expect("Failed to declare queue");
 
-    for key in ["learning.progress", "course.completed", "lesson.comment.created"] {
+    for key in ["learning.progress", "course.completed", "lesson.comment.created", "office_hours.booked",] {
         channel
             .queue_bind(
                 queue_name.into(),
@@ -439,6 +685,10 @@ async fn run_rabbitmq_consumer(state: Arc<AppState>, amqp_url: String) {
                             .await;
                         }
                         "course.completed" => {
+                            let action_url = format!("/courses/{}", ev.course_id);
+                            let title = "Course Completed!";
+                            let message = "Congratulations! Your PDF Certificate of Completion is ready to download.";
+
                             let _ = sqlx::query(
                                 r#"
                                 INSERT INTO learning_activity_events (tenant_id, user_id, course_id, event_type)
@@ -456,13 +706,48 @@ async fn run_rabbitmq_consumer(state: Arc<AppState>, amqp_url: String) {
                                 tenant_id,
                                 user_id,
                                 "COURSE_COMPLETED",
-                                "Course Completed!",
-                                "Congratulations! Your PDF Certificate of Completion is ready to download.",
-                                &format!("/courses/{}", ev.course_id),
+                                title,
+                                message,
+                                &action_url,
                             )
                             .await;
+
+                            if let Ok(Some(recipient_email)) = sqlx::query_scalar::<_, String>(
+                                r#"
+                                SELECT email
+                                FROM user_notification_preferences
+                                WHERE tenant_id = $1
+                                  AND user_id = $2
+                                  AND email_enabled = TRUE
+                                  AND email <> ''
+                                "#,
+                            )
+                            .bind(tenant_id)
+                            .bind(user_id)
+                            .fetch_optional(&state.db)
+                            .await
+                            {
+                                if let Err(err) = state
+                                    .mailer
+                                    .send_notification_email(
+                                        &recipient_email,
+                                        title,
+                                        title,
+                                        message,
+                                        &action_url,
+                                    )
+                                    .await
+                                {
+                                    tracing::warn!(
+                                        "Failed to send course completion email to {}: {}",
+                                        recipient_email,
+                                        err
+                                    );
+                                }
+                            }
                         }
-                                                "lesson.comment.created" => {
+
+                        "lesson.comment.created" => {
                             insert_and_broadcast(
                                 &state,
                                 tenant_id,
@@ -473,6 +758,61 @@ async fn run_rabbitmq_consumer(state: Arc<AppState>, amqp_url: String) {
                                 &format!("/courses/{}", ev.course_id),
                             )
                             .await;
+                        }
+                        "office_hours.booked" => {
+                            if let Ok(inst_uuid) = Uuid::parse_str(&ev.instructor_id) {
+                                let title = format!("1-on-1 Office Hours Booked by {}", ev.student_name);
+                                let msg = if ev.agenda.is_empty() {
+                                    format!("Scheduled for {}. Join room: {}", ev.starts_at, ev.room_url)
+                                } else {
+                                    format!("Scheduled for {} — Topic: {}", ev.starts_at, ev.agenda)
+                                };
+
+                                insert_and_broadcast(
+                                    &state,
+                                    tenant_id,
+                                    inst_uuid,
+                                    "OFFICE_HOURS_BOOKED",
+                                    &title,
+                                    &msg,
+                                    &ev.room_url,
+                                )
+                                .await;
+
+                                // Auto-schedule 15-minute pre-session reminder for both student & instructor
+                                if let Ok(starts_dt) = chrono::DateTime::parse_from_rfc3339(&ev.starts_at) {
+                                    let remind_at = starts_dt.with_timezone(&chrono::Utc)
+                                        - chrono::Duration::minutes(15);
+                                    let recipients = vec![user_id, inst_uuid];
+                                    let emails: Vec<String> = if ev.student_email.is_empty() {
+                                        vec![]
+                                    } else {
+                                        vec![ev.student_email.clone()]
+                                    };
+
+                                    let _ = sqlx::query(
+                                        r#"
+                                        INSERT INTO scheduled_tasks (
+                                            id, tenant_id, course_id, created_by_user_id, task_type,
+                                            title, message, action_url, recipient_emails, recipient_user_ids, run_at
+                                        )
+                                        VALUES ($1, $2, $3, $4, 'OFFICE_HOURS_REMINDER', $5, $6, $7, $8, $9, $10)
+                                        "#,
+                                    )
+                                    .bind(Uuid::new_v4())
+                                    .bind(tenant_id)
+                                    .bind(course_uuid)
+                                    .bind(user_id)
+                                    .bind("Reminder: 1-on-1 Office Hours starts in 15 minutes")
+                                    .bind(&msg)
+                                    .bind(&ev.room_url)
+                                    .bind(&emails)
+                                    .bind(&recipients)
+                                    .bind(remind_at)
+                                    .execute(&state.db)
+                                    .await;
+                                }
+                            }
                         }
                         _ => {}
                     }
@@ -494,13 +834,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .connect(&secrets.database_url)
         .await?;
 
+    let mailer = Mailer::from_secrets(&secrets)?;
     let (tx, _rx) = broadcast::channel(256);
-    let state = Arc::new(AppState { db, tx });
+    let state = Arc::new(AppState { db, tx, mailer });
 
     let consumer_state = Arc::clone(&state);
     let rmq_url = secrets.rabbitmq_url.clone();
     tokio::spawn(async move {
         run_rabbitmq_consumer(consumer_state, rmq_url).await;
+    });
+
+    let scheduler_state = Arc::clone(&state);
+    tokio::spawn(async move {
+        scheduler::run_scheduler_loop(scheduler_state).await;
     });
 
     let addr = "0.0.0.0:50054".parse()?;

@@ -675,6 +675,166 @@ public class CourseServiceImpl implements CourseService {
         }).subscribeOn(Schedulers.boundedElastic());
     }
 
+    @Override
+    public Mono<ResponseEntity<List<OfficeHourSlotDto>>> listOfficeHourSlots(Jwt jwt, String courseId) {
+        RequestContext ctx = buildContext(jwt);
+
+        return Mono.fromCallable(() -> {
+            var resp = lmsStub.listOfficeHourSlots(ListOfficeHourSlotsRequest.newBuilder()
+                    .setCtx(ctx)
+                    .setCourseId(courseId)
+                    .build());
+
+            List<OfficeHourSlotDto> slots = resp.getSlotsList().stream()
+                    .map(this::toSlotDto)
+                    .toList();
+
+            return ResponseEntity.ok(slots);
+        }).subscribeOn(Schedulers.boundedElastic());
+    }
+
+    @Override
+    public Mono<ResponseEntity<OfficeHourSlotDto>> createOfficeHourSlot(
+            Jwt jwt,
+            String courseId,
+            CreateOfficeHourSlotPayload body) {
+        RequestContext ctx = buildContext(jwt);
+        String instructorName = resolveJwtDisplayName(jwt);
+
+        return Mono.fromCallable(() -> {
+            var slot = lmsStub.createOfficeHourSlot(CreateOfficeHourSlotRequest.newBuilder()
+                    .setCtx(ctx)
+                    .setCourseId(courseId)
+                    .setInstructorName(instructorName)
+                    .setStartsAtIso(body.startsAtIso() != null ? body.startsAtIso() : "")
+                    .setEndsAtIso(body.endsAtIso() != null ? body.endsAtIso() : "")
+                    .setNotes(body.notes() != null ? body.notes() : "")
+                    .build());
+
+            return ResponseEntity.ok(toSlotDto(slot));
+        }).subscribeOn(Schedulers.boundedElastic());
+    }
+
+    @Override
+    public Mono<ResponseEntity<Map<String, Boolean>>> deleteOfficeHourSlot(
+            Jwt jwt,
+            String courseId,
+            String slotId) {
+        RequestContext ctx = buildContext(jwt);
+
+        return Mono.fromCallable(() -> {
+            var resp = lmsStub.deleteOfficeHourSlot(DeleteEntityRequest.newBuilder()
+                    .setCtx(ctx)
+                    .setId(slotId)
+                    .build());
+            return ResponseEntity.ok(Map.of("success", resp.getSuccess()));
+        }).subscribeOn(Schedulers.boundedElastic());
+    }
+
+    @Override
+    public Mono<ResponseEntity<OfficeHourAppointmentDto>> bookOfficeHourSlot(
+            Jwt jwt,
+            String courseId,
+            String slotId,
+            BookOfficeHourPayload body) {
+        RequestContext ctx = buildContext(jwt);
+        String studentName = resolveJwtDisplayName(jwt);
+        String studentEmail = jwt.getClaimAsString("email") != null ? jwt.getClaimAsString("email") : "";
+
+        return Mono.fromCallable(() -> {
+            var slotsResp = lmsStub.listOfficeHourSlots(ListOfficeHourSlotsRequest.newBuilder()
+                    .setCtx(ctx)
+                    .setCourseId(courseId)
+                    .build());
+
+            var targetSlotOpt = slotsResp.getSlotsList().stream()
+                    .filter(s -> slotId.equals(s.getId()))
+                    .findFirst();
+
+            try {
+                var appt = lmsStub.bookOfficeHourSlot(BookOfficeHourSlotRequest.newBuilder()
+                        .setCtx(ctx)
+                        .setSlotId(slotId)
+                        .setStudentName(studentName)
+                        .setStudentEmail(studentEmail)
+                        .setAgenda(body.agenda() != null ? body.agenda() : "")
+                        .build());
+
+                targetSlotOpt.ifPresent(slot -> publishLearningEvent("office_hours.booked", Map.of(
+                        "tenant_id", ctx.getTenantId(),
+                        "user_id", ctx.getUserId(),
+                        "instructor_id", slot.getInstructorId(),
+                        "course_id", courseId,
+                        "student_name", studentName,
+                        "student_email", studentEmail,
+                        "starts_at", slot.getStartsAt(),
+                        "room_url", "/live/" + appt.getRoomId(),
+                        "agenda", appt.getAgenda()
+                )));
+
+                return ResponseEntity.ok(toAppointmentDto(appt));
+            } catch (io.grpc.StatusRuntimeException ex) {
+                if (ex.getStatus().getCode() == io.grpc.Status.Code.ALREADY_EXISTS) {
+                    throw new ResponseStatusException(HttpStatus.CONFLICT, "This office hour slot was just booked by another student");
+                }
+                throw ex;
+            }
+        }).subscribeOn(Schedulers.boundedElastic());
+    }
+
+    @Override
+    public Mono<ResponseEntity<Map<String, Boolean>>> cancelOfficeHourAppointment(
+            Jwt jwt,
+            String courseId,
+            String appointmentId) {
+        RequestContext ctx = buildContext(jwt);
+
+        return Mono.fromCallable(() -> {
+            var resp = lmsStub.cancelOfficeHourAppointment(CancelOfficeHourAppointmentRequest.newBuilder()
+                    .setCtx(ctx)
+                    .setAppointmentId(appointmentId)
+                    .build());
+            return ResponseEntity.ok(Map.of("success", resp.getSuccess()));
+        }).subscribeOn(Schedulers.boundedElastic());
+    }
+
+    private OfficeHourSlotDto toSlotDto(OfficeHourSlotItem s) {
+        return new OfficeHourSlotDto(
+                s.getId(),
+                s.getCourseId(),
+                s.getInstructorId(),
+                s.getInstructorName(),
+                s.getStartsAt(),
+                s.getEndsAt(),
+                s.getNotes(),
+                s.getIsBooked(),
+                s.hasAppointment() ? toAppointmentDto(s.getAppointment()) : null
+        );
+    }
+
+    private OfficeHourAppointmentDto toAppointmentDto(OfficeHourAppointmentItem a) {
+        return new OfficeHourAppointmentDto(
+                a.getId(),
+                a.getSlotId(),
+                a.getStudentId(),
+                a.getStudentName(),
+                a.getStudentEmail(),
+                a.getAgenda(),
+                a.getRoomId(),
+                a.getStatus(),
+                a.getBookedAt()
+        );
+    }
+
+    private String resolveJwtDisplayName(Jwt jwt) {
+        if (jwt == null) return "User";
+        String name = jwt.getClaimAsString("name");
+        if (name != null && !name.isBlank()) return name;
+        String username = jwt.getClaimAsString("preferred_username");
+        return (username != null && !username.isBlank()) ? username : jwt.getSubject();
+    }
+
+
     private void publishLearningEvent(String routingKey, Map<String, Object> payload) {
         try {
             rabbitTemplate.convertAndSend("binaq.events", routingKey, payload);

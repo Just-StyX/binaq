@@ -7,14 +7,64 @@ option java_multiple_files = true;
 option java_package = "com.binaq.proto.analytics.v1";
 
 service AnalyticsNotificationService {
-  // Real-time & Historical Notifications
+  // Existing Notification & Analytics RPCs
   rpc ListNotifications (ListNotificationsRequest) returns (ListNotificationsResponse);
   rpc MarkNotificationRead (MarkNotificationReadRequest) returns (AckResponse);
   rpc MarkAllNotificationsRead (MarkAllNotificationsReadRequest) returns (AckResponse);
   rpc StreamNotifications (StreamNotificationsRequest) returns (stream NotificationItem);
-
-  // Cohort & Platform Analytics
   rpc GetPlatformAnalytics (GetPlatformAnalyticsRequest) returns (PlatformAnalyticsResponse);
+
+  // Email Preferences & Scheduled Reminders
+  rpc UpsertNotificationPreferences (UpsertNotificationPreferencesRequest) returns (AckResponse);
+  rpc ScheduleTask (ScheduleTaskRequest) returns (ScheduledTaskItem);
+  rpc ListScheduledTasks (ListScheduledTasksRequest) returns (ListScheduledTasksResponse);
+  rpc CancelScheduledTask (CancelScheduledTaskRequest) returns (AckResponse);
+}
+
+message UpsertNotificationPreferencesRequest {
+  binaq.common.v1.RequestContext ctx = 1;
+  string email = 2;
+  bool email_enabled = 3;
+  bool weekly_digest_enabled = 4;
+}
+
+message ScheduleTaskRequest {
+  binaq.common.v1.RequestContext ctx = 1;
+  string course_id = 2;
+  string task_type = 3;
+  string title = 4;
+  string message = 5;
+  string action_url = 6;
+  repeated string recipient_emails = 7;
+  repeated string recipient_user_ids = 8;
+  string run_at_iso = 9;
+  int32 recurrence_interval_seconds = 10;
+}
+
+message ScheduledTaskItem {
+  string id = 1;
+  string course_id = 2;
+  string task_type = 3;
+  string title = 4;
+  string message = 5;
+  string action_url = 6;
+  string run_at = 7;
+  int32 recurrence_interval_seconds = 8;
+  string status = 9;
+}
+
+message ListScheduledTasksRequest {
+  binaq.common.v1.RequestContext ctx = 1;
+  string course_id = 2;
+}
+
+message ListScheduledTasksResponse {
+  repeated ScheduledTaskItem tasks = 1;
+}
+
+message CancelScheduledTaskRequest {
+  binaq.common.v1.RequestContext ctx = 1;
+  string task_id = 2;
 }
 
 message ListNotificationsRequest {

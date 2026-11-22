@@ -31,6 +31,8 @@ export class NotificationBellComponent implements OnInit, OnDestroy {
   readonly isOpen = signal(false);
   readonly notifications = signal<NotificationDto[]>([]);
   readonly unreadCount = signal(0);
+  readonly emailEnabled = signal(true);
+  readonly savingPrefs = signal(false);
 
   private eventSource?: EventSource;
 
@@ -45,6 +47,24 @@ export class NotificationBellComponent implements OnInit, OnDestroy {
 
   toggleOpen(): void {
     this.isOpen.update((v) => !v);
+  }
+
+  toggleEmailAlerts(): void {
+    const nextVal = !this.emailEnabled();
+    this.savingPrefs.set(true);
+
+    this.http
+      .put('/api/v1/notifications/preferences', {
+        emailEnabled: nextVal,
+        weeklyDigestEnabled: nextVal,
+      })
+      .subscribe({
+        next: () => {
+          this.emailEnabled.set(nextVal);
+          this.savingPrefs.set(false);
+        },
+        error: () => this.savingPrefs.set(false),
+      });
   }
 
   fetchNotifications(): void {
