@@ -10,6 +10,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -37,6 +38,8 @@ class CourseServiceImplTest {
     @Mock
     private LmsCoreServiceGrpc.LmsCoreServiceBlockingStub lmsStub;
 
+    private RabbitTemplate rabbitTemplate;
+
     @TempDir
     Path tempMediaRoot;
 
@@ -44,7 +47,7 @@ class CourseServiceImplTest {
 
     @BeforeEach
     void setUp() {
-        courseService = new CourseServiceImpl(lmsStub, tempMediaRoot.toString());
+        courseService = new CourseServiceImpl(lmsStub, tempMediaRoot.toString(), rabbitTemplate);
     }
 
     @Test

@@ -1,0 +1,86 @@
+syntax = "proto3";
+package binaq.analytics.v1;
+
+import "common.proto";
+
+option java_multiple_files = true;
+option java_package = "com.binaq.proto.analytics.v1";
+
+service AnalyticsNotificationService {
+  // Real-time & Historical Notifications
+  rpc ListNotifications (ListNotificationsRequest) returns (ListNotificationsResponse);
+  rpc MarkNotificationRead (MarkNotificationReadRequest) returns (AckResponse);
+  rpc MarkAllNotificationsRead (MarkAllNotificationsReadRequest) returns (AckResponse);
+  rpc StreamNotifications (StreamNotificationsRequest) returns (stream NotificationItem);
+
+  // Cohort & Platform Analytics
+  rpc GetPlatformAnalytics (GetPlatformAnalyticsRequest) returns (PlatformAnalyticsResponse);
+}
+
+message ListNotificationsRequest {
+  binaq.common.v1.RequestContext ctx = 1;
+  int32 limit = 2;
+}
+
+message NotificationItem {
+  string id = 1;
+  string event_type = 2;
+  string title = 3;
+  string message = 4;
+  string action_url = 5;
+  bool is_read = 6;
+  string created_at = 7;
+}
+
+message ListNotificationsResponse {
+  repeated NotificationItem notifications = 1;
+  int32 unread_count = 2;
+}
+
+message MarkNotificationReadRequest {
+  binaq.common.v1.RequestContext ctx = 1;
+  string notification_id = 2;
+}
+
+message MarkAllNotificationsReadRequest {
+  binaq.common.v1.RequestContext ctx = 1;
+}
+
+message StreamNotificationsRequest {
+  binaq.common.v1.RequestContext ctx = 1;
+}
+
+message AckResponse {
+  bool success = 1;
+}
+
+message GetPlatformAnalyticsRequest {
+  binaq.common.v1.RequestContext ctx = 1;
+  int32 days = 2;
+}
+
+message DailyMetricPoint {
+  string date = 1;
+  int32 active_learners = 2;
+  int32 lessons_completed = 3;
+  int32 quizzes_submitted = 4;
+  int32 watch_minutes = 5;
+}
+
+message CourseEngagementItem {
+  string course_id = 1;
+  int32 total_events = 2;
+  int32 completions = 3;
+  double average_quiz_score = 4;
+  int32 total_watch_minutes = 5;
+}
+
+message PlatformAnalyticsResponse {
+  int32 total_active_learners = 1;
+  int32 total_lessons_completed = 2;
+  int32 total_quizzes_submitted = 3;
+  double average_quiz_score = 4;
+  int32 total_watch_minutes = 5;
+  repeated DailyMetricPoint daily_series = 6;
+  repeated CourseEngagementItem top_courses = 7;
+}

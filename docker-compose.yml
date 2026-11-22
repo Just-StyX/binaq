@@ -168,6 +168,24 @@ services:
       - rabbitmq
       - vault
 
+  analytics-notification:
+    build:
+      context: .
+      dockerfile: services/analytics-notification-service/Dockerfile
+    container_name: binaq-analytics-notification
+    environment:
+      VAULT_ADDR: http://vault:8200
+      VAULT_TOKEN: binaq-dev-root-token
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+    depends_on:
+      - postgres
+      - rabbitmq
+      - vault
+    ports:
+      - "50054:50054"
+    networks:
+      - binaq-network
+
   composition-layer:
     image: binaq/composition-layer:latest
     container_name: binaq-composition-layer
@@ -185,6 +203,7 @@ services:
       KC_JWK_SET_URI: http://keycloak:8080/auth/realms/binaq/protocol/openid-connect/certs
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
       RABBITMQ_HOST: rabbitmq
+      ANALYTICS_SERVICE_URL: analytics-notification:50054
     networks:
       - binaq-network
     ports:

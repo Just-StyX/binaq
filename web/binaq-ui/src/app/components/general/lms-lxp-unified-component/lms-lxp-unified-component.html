@@ -64,7 +64,7 @@
               </button>
             </form>
           }
-
+          <binaq-notification-bell-component />
           <button
             type="button"
             (click)="signOut()"
@@ -161,7 +161,13 @@
       </section>
 
 
-      <binaq-student-performance-component />
+      <div class="mb-12">
+        <binaq-student-performance-component />
+      </div>
+
+      @if (auth.canAuthor()) {
+        <binaq-platform-analytics-component />
+      }
 
       <!-- LXP Section: AI-Driven Skill Discovery -->
       <section class="mt-12">

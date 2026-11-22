@@ -4,6 +4,7 @@ import com.binaq.composition_layer.contracts.CourseService;
 import com.binaq.composition_layer.dtos.*;
 import com.binaq.proto.common.v1.RequestContext;
 import com.binaq.proto.lms.v1.*;
+import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.core.io.Resource;
@@ -30,10 +31,12 @@ import static com.binaq.composition_layer.utils.CompositeLayerUtils.*;
 public class CourseServiceImpl implements CourseService {
     private final LmsCoreServiceGrpc.LmsCoreServiceBlockingStub lmsStub;
     private final String mediaStorageRoot;
+    private  final RabbitTemplate rabbitTemplate;
 
-    public CourseServiceImpl(LmsCoreServiceGrpc.LmsCoreServiceBlockingStub lmsStub, @Value("${MEDIA_STORAGE_ROOT:/app/storage/media}") String mediaStorageRoot) {
+    public CourseServiceImpl(LmsCoreServiceGrpc.LmsCoreServiceBlockingStub lmsStub, @Value("${MEDIA_STORAGE_ROOT:/app/storage/media}") String mediaStorageRoot, RabbitTemplate rabbitTemplate) {
         this.lmsStub = lmsStub;
         this.mediaStorageRoot = mediaStorageRoot;
+        this.rabbitTemplate = rabbitTemplate;
     }
 
     @Override
@@ -99,6 +102,25 @@ public class CourseServiceImpl implements CourseService {
             }
 
             var resp = lmsStub.updateLessonProgress(builder.build());
+
+            publishLearningEvent("learning.progress", Map.of(
+                    "tenant_id", ctx.getTenantId(),
+                    "user_id", ctx.getUserId(),
+                    "course_id", courseId,
+                    "lesson_id", lessonId,
+                    "completed", body.completed(),
+                    "quiz_score", body.quizScore() != null ? body.quizScore() : -1.0,
+                    "watch_time_seconds", body.watchTimeSeconds() != null ? body.watchTimeSeconds() : 0
+            ));
+
+            if (resp.getUpdatedCoursePercentage() >= 100.0) {
+                publishLearningEvent("course.completed", Map.of(
+                        "tenant_id", ctx.getTenantId(),
+                        "user_id", ctx.getUserId(),
+                        "course_id", courseId
+                ));
+            }
+
             return ResponseEntity.ok(new ProgressUpdateResponse(
                     resp.getSuccess(),
                     resp.getUpdatedCoursePercentage()
@@ -537,14 +559,25 @@ public class CourseServiceImpl implements CourseService {
         final String authorRole = isInstructor ? "INSTRUCTOR" : "STUDENT";
 
         return Mono.fromCallable(() -> {
+            String stringBody = body.body() != null ? body.body() : "";
             var c = lmsStub.createLessonComment(CreateLessonCommentRequest.newBuilder()
                     .setCtx(ctx)
                     .setLessonId(lessonId)
                     .setParentId(body.parentId() != null ? body.parentId() : "")
                     .setAuthorName(authorName)
                     .setAuthorRole(authorRole)
-                    .setBody(body.body() != null ? body.body() : "")
+                    .setBody(stringBody)
                     .build());
+
+            publishLearningEvent("lesson.comment.created", Map.of(
+                    "tenant_id", ctx.getTenantId(),
+                    "user_id", ctx.getUserId(),
+                    "author_name", authorName,
+                    "author_role", authorRole,
+                    "course_id", courseId,
+                    "lesson_id", lessonId,
+                    "body", stringBody
+            ));
 
             return ResponseEntity.ok(new LessonCommentDto(
                     c.getId(),
@@ -641,4 +674,13 @@ public class CourseServiceImpl implements CourseService {
             return new ResponseEntity<>(pdfBytes, headers, HttpStatus.OK);
         }).subscribeOn(Schedulers.boundedElastic());
     }
+
+    private void publishLearningEvent(String routingKey, Map<String, Object> payload) {
+        try {
+            rabbitTemplate.convertAndSend("binaq.events", routingKey, payload);
+        } catch (Exception e) {
+            // Non-blocking: never fail primary LMS action if broker is briefly busy
+        }
+    }
+
 }

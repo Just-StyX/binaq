@@ -28,12 +28,13 @@ seed-vault: ## Populate HashiCorp Vault KV v2 secrets
 	@chmod +x infra/vault/init-vault.sh
 	./infra/vault/init-vault.sh
 
-seed-db: ## Wait for PostgreSQL and load sample LMS/LXP data
+seed-db: ## Wait for PostgreSQL and load sample LMS/LXP/Analytics schemas
 	@echo ">>> Waiting for binaq-postgres to accept connections..."
 	@until docker exec binaq-postgres pg_isready -U binaq_admin > /dev/null 2>&1; do sleep 1; done
-	@echo ">>> Applying LMS and LXP schemas..."
+	@echo ">>> Applying LMS, LXP, and Analytics schemas..."
 	docker exec -i binaq-postgres psql -U binaq_admin -d binaq_lms < services/lms-core-service/migrations/001_init_lms.sql
 	docker exec -i binaq-postgres psql -U binaq_admin -d binaq_lxp < services/lxp-overlay-service/migrations/001_init_lxp.sql
+	docker exec -i binaq-postgres psql -U binaq_admin -d binaq_analytics < services/analytics-notification-service/migrations/001_init_analytics_notifications.sql
 	@echo ">>> Seeding binaq_lms and binaq_lxp..."
 	docker exec -i binaq-postgres psql -U binaq_admin < infra/postgres/seed.sql
 	@echo ">>> Database seeding complete."
@@ -57,11 +58,12 @@ test-java: ## Run Gradle unit tests for edge-gateway and composition-layer
 test-rust: ## Run Cargo unit tests for Rust gRPC microservices
 	cd services/lms-core-service && cargo test
 	cd services/lxp-overlay-service && cargo test
+	cd services/analytics-notification-service && cargo test
 
 test-go: ## Run Go unit tests for media-server-service
 	cd services/media-server-service && go test ./...
 
-smoke-test: ## Run 8-stage end-to-end smoke test against running stack
+smoke-test: ## Run 9-stage end-to-end smoke test against running stack
 	@test -n "$(CLIENT_SECRET)" || (echo "Error: CLIENT_SECRET is not set. Export CLIENT_SECRET or add it to .env.test" && exit 1)
 	@chmod +x scripts/smoke-test.sh
 	./scripts/smoke-test.sh
@@ -73,3 +75,4 @@ down: ## Stop all Binaq containers
 
 clean: ## Stop containers and wipe all local volumes (Postgres, Media, Angular static)
 	docker compose down -v
+

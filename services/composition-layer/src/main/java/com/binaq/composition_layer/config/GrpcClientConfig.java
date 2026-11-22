@@ -1,5 +1,6 @@
 package com.binaq.composition_layer.config;
 
+import com.binaq.proto.analytics.v1.AnalyticsNotificationServiceGrpc;
 import com.binaq.proto.lms.v1.LmsCoreServiceGrpc;
 import com.binaq.proto.lxp.v1.LxpOverlayServiceGrpc;
 import com.binaq.proto.media.v1.MediaServiceGrpc;
@@ -34,6 +35,27 @@ public class GrpcClientConfig {
         return ManagedChannelBuilder.forTarget(stripStaticPrefix(target))
                 .usePlaintext()
                 .build();
+    }
+
+    @Bean
+    public ManagedChannel analyticsChannel(
+            @Value("${ANALYTICS_SERVICE_HOST:analytics-notification}") String host,
+            @Value("${ANALYTICS_SERVICE_PORT:50054}") int port) {
+        return ManagedChannelBuilder.forAddress(host, port)
+                .usePlaintext()
+                .build();
+    }
+
+    @Bean
+    public AnalyticsNotificationServiceGrpc.AnalyticsNotificationServiceBlockingStub analyticsBlockingStub(
+            ManagedChannel analyticsChannel) {
+        return AnalyticsNotificationServiceGrpc.newBlockingStub(analyticsChannel);
+    }
+
+    @Bean
+    public AnalyticsNotificationServiceGrpc.AnalyticsNotificationServiceStub analyticsAsyncStub(
+            ManagedChannel analyticsChannel) {
+        return AnalyticsNotificationServiceGrpc.newStub(analyticsChannel);
     }
 
     @Bean

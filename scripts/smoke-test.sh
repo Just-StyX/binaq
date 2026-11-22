@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+if [[ -z "${CLIENT_SECRET:-}" && -f .env.test ]]; then
+  set -a
+  source .env.test
+  set +a
+fi
+
 BASE_URL="${BASE_URL:-http://localhost}"
 KC_TOKEN_URL="${KC_TOKEN_URL:-http://localhost/auth/realms/binaq/protocol/openid-connect/token}"
 CLIENT_ID="${CLIENT_ID:-binaq}"
@@ -20,13 +26,13 @@ echo " Binaq Polyglot Stack End-to-End Smoke Test"
 echo "=================================================="
 
 # 1. Public Frontend & Gateway Health Checks
-echo "[1/8] Checking public landing page & edge-gateway..."
+echo "[1/9] Checking public landing page & edge-gateway..."
 curl -fsS "${BASE_URL}/" | grep -qi "binaq" || { echo "  -> FAIL: Landing page unreachable"; exit 1; }
 curl -fsS "${BASE_URL}/api/me" | grep -q '"isAuthenticated"' || { echo "  -> FAIL: edge-gateway /api/me unreachable"; exit 1; }
 echo "  -> OK: Landing page & edge-gateway UP"
 
 # 2. Obtain Keycloak JWTs & BFF XSRF-TOKEN Cookies
-echo "[2/8] Fetching Keycloak OIDC tokens & XSRF-TOKEN cookies..."
+echo "[2/9] Fetching Keycloak OIDC tokens & XSRF-TOKEN cookies..."
 get_token() {
   local user="$1"
   local pass="$2"
@@ -58,7 +64,7 @@ fi
 echo "  -> OK: Tokens & XSRF cookies acquired for ${INSTRUCTOR_USER} and ${STUDENT_USER}"
 
 # 3. Verify RBAC Enforcement (Student blocked from creating courses with 403)
-echo "[3/8] Verifying @PreAuthorize RBAC boundary (Student POST /courses -> 403)..."
+echo "[3/9] Verifying @PreAuthorize RBAC boundary (Student POST /courses -> 403)..."
 HTTP_STATUS=$(curl -s -o /dev/null -w "%{http_code}" -X POST "${BASE_URL}/api/v1/courses" \
   -b "${STUD_COOKIES}" \
   -H "Authorization: Bearer ${STUD_TOKEN}" \
@@ -73,7 +79,7 @@ fi
 echo "  -> OK: Student blocked with 403 Forbidden (CSRF passed, RBAC enforced)"
 
 # 4. Instructor Creates Course & Rich Lesson + Quiz
-echo "[4/8] Creating test course and rich lesson as ${INSTRUCTOR_USER}..."
+echo "[4/9] Creating test course and rich lesson as ${INSTRUCTOR_USER}..."
 COURSE_ID=$(curl -fsS -X POST "${BASE_URL}/api/v1/courses" \
   -b "${INST_COOKIES}" \
   -H "Authorization: Bearer ${INST_TOKEN}" \
@@ -102,7 +108,7 @@ LESSON_ID=$(curl -fsS -X POST "${BASE_URL}/api/v1/courses/${COURSE_ID}/lessons" 
 echo "  -> OK: Created Course (${COURSE_ID}) & Lesson (${LESSON_ID})"
 
 # 5. Student Enrolls, Completes Lesson with Quiz Score & Watch Time
-echo "[5/8] Enrolling ${STUDENT_USER}, submitting quiz score & watch time..."
+echo "[5/9] Enrolling ${STUDENT_USER}, submitting quiz score & watch time..."
 curl -fsS -X POST "${BASE_URL}/api/v1/courses/${COURSE_ID}/enroll" \
   -b "${STUD_COOKIES}" \
   -H "Authorization: Bearer ${STUD_TOKEN}" \
@@ -117,7 +123,7 @@ curl -fsS -X POST "${BASE_URL}/api/v1/courses/${COURSE_ID}/lessons/${LESSON_ID}/
 echo "  -> OK: Progress, quiz score (100%), and watch time (120s) recorded"
 
 # 6. Verify Q&A Discussion Thread & PDF Certificate Generation
-echo "[6/8] Testing Lesson Q&A comments and PDF certificate download..."
+echo "[6/9] Testing Lesson Q&A comments and PDF certificate download..."
 curl -fsS -X POST "${BASE_URL}/api/v1/courses/${COURSE_ID}/lessons/${LESSON_ID}/comments" \
   -b "${STUD_COOKIES}" \
   -H "Authorization: Bearer ${STUD_TOKEN}" \
@@ -135,7 +141,7 @@ fi
 echo "  -> OK: Q&A comment posted & valid PDF certificate generated"
 
 # 7. Verify Instructor Gradebook, Learner Performance & LXP Dashboard
-echo "[7/8] Verifying Instructor Gradebook, Student Performance & LXP Dashboard..."
+echo "[7/9] Verifying Instructor Gradebook, Student Performance & LXP Dashboard..."
 curl -fsS "${BASE_URL}/api/v1/courses/${COURSE_ID}/gradebook" \
   -H "Authorization: Bearer ${INST_TOKEN}" | grep -q '"totalEnrolled"'
 curl -fsS "${BASE_URL}/api/v1/courses/me/performance" \
@@ -144,8 +150,30 @@ curl -fsS "${BASE_URL}/api/v1/dashboard?page=0&size=5" \
   -H "Authorization: Bearer ${STUD_TOKEN}" > /dev/null
 echo "  -> OK: Gradebook, Learner Performance & LXP Dashboard verified"
 
-# 8. Verify Go Media Server WebSocket Signaling Upgrade & Cleanup
-echo "[8/8] Verifying Go media-server WebSocket upgrade & cleaning up test course..."
+# 8. Verify Rust Analytics & Notification Service (RabbitMQ Consumption, Notifications & RBAC)
+echo "[8/9] Verifying Rust Analytics & Notification Service..."
+sleep 1
+curl -fsS "${BASE_URL}/api/v1/notifications?limit=10" \
+  -H "Authorization: Bearer ${STUD_TOKEN}" | grep -q '"Course Completed!"'
+
+curl -fsS -X PUT "${BASE_URL}/api/v1/notifications/read-all" \
+  -b "${STUD_COOKIES}" \
+  -H "Authorization: Bearer ${STUD_TOKEN}" \
+  -H "X-XSRF-TOKEN: ${STUD_XSRF}" > /dev/null
+
+ANALYTICS_STATUS=$(curl -s -o /dev/null -w "%{http_code}" "${BASE_URL}/api/v1/analytics/overview?days=14" \
+  -H "Authorization: Bearer ${STUD_TOKEN}")
+if [[ "${ANALYTICS_STATUS}" != "403" ]]; then
+  echo "  -> FAIL: Expected 403 Forbidden for student on /analytics/overview, got ${ANALYTICS_STATUS}"
+  exit 1
+fi
+
+curl -fsS "${BASE_URL}/api/v1/analytics/overview?days=14" \
+  -H "Authorization: Bearer ${INST_TOKEN}" | grep -q '"totalLessonsCompleted"'
+echo "  -> OK: Notifications consumed from RabbitMQ, mark-all-read & Cohort Analytics verified"
+
+# 9. Verify Go Media Server WebSocket Signaling Upgrade & Cleanup
+echo "[9/9] Verifying Go media-server WebSocket upgrade & cleaning up test course..."
 WS_STATUS=$(curl -s --max-time 2 -o /dev/null -w "%{http_code}" \
   -H "Authorization: Bearer ${INST_TOKEN}" \
   -H "Connection: Upgrade" \
@@ -166,5 +194,5 @@ curl -fsS -X DELETE "${BASE_URL}/api/v1/courses/${COURSE_ID}" \
 echo "  -> OK: WebSocket signaling upgraded (101) & test course cleaned up"
 
 echo "=================================================="
-echo " ALL 8 SMOKE TEST STAGES PASSED!"
+echo " ALL 9 SMOKE TEST STAGES PASSED!"
 echo "=================================================="

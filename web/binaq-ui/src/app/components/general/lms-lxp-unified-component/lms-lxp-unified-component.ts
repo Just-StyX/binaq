@@ -8,9 +8,11 @@ import { CreateCourseModalComponent } from '../create-course-modal-component/cre
 import { AuthStateService } from '../../binaq-utils/core/services/auth-state-service';
 import { FormsModule } from '@angular/forms';
 import { StudentPerformanceComponent } from '../student-performance-component/student-performance-component';
+import { PlatformAnalyticsComponent } from '../platform-analytics-component/platform-analytics-component';
+import { NotificationBellComponent } from '../notification-bell-component/notification-bell-component';
 
 @Component({
-  imports: [CommonModule, RouterLink, FormsModule, UploadModalComponent, CreateCourseModalComponent, StudentPerformanceComponent],
+  imports: [CommonModule, RouterLink, FormsModule, UploadModalComponent, CreateCourseModalComponent, StudentPerformanceComponent, PlatformAnalyticsComponent, NotificationBellComponent],
   selector: 'binaq-lms-lxp-unified-component',
   styleUrl: './lms-lxp-unified-component.css',
   templateUrl: './lms-lxp-unified-component.html',
