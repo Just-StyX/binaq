@@ -23,6 +23,7 @@ export class InlineHlsPlayerComponent implements OnChanges, OnDestroy, OnInit {
   private unrecordedSeconds = 0;
 
   @Input({ required: true }) mediaId = '';
+  @Input() publicPlayback = false;
   @ViewChild('videoEl', { static: true }) videoRef!: ElementRef<HTMLVideoElement>;
 
   readonly loading = signal(false);
@@ -80,8 +81,12 @@ export class InlineHlsPlayerComponent implements OnChanges, OnDestroy, OnInit {
     this.transcodingPending.set(false);
     this.destroyHls();
 
+    const playbackEndpoint = this.publicPlayback
+      ? `/api/v1/public/blog/media-playback/${encodeURIComponent(this.mediaId)}`
+      : `/api/v1/media/${encodeURIComponent(this.mediaId)}/playback`;
+
     this.http
-      .get<Record<string, any>>(`/api/v1/media/${encodeURIComponent(this.mediaId)}/playback`)
+      .get<Record<string, any>>(playbackEndpoint)
       .subscribe({
         next: (res) => {
           this.loading.set(false);

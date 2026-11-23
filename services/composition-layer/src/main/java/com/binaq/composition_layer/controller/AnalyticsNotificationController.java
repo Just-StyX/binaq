@@ -253,6 +253,21 @@ public class AnalyticsNotificationController {
         }).subscribeOn(Schedulers.boundedElastic());
     }
 
+    @PostMapping("/public/contact")
+    public Mono<ResponseEntity<Map<String, Boolean>>> submitContactInquiry(
+            @RequestBody ContactInquiryPayload body) {
+
+        return Mono.fromCallable(() -> {
+            var resp = blockingStub.sendContactInquiry(SendContactInquiryRequest.newBuilder()
+                    .setSenderName(body.name() != null ? body.name() : "")
+                    .setSenderEmail(body.email() != null ? body.email() : "")
+                    .setTopic(body.topic() != null ? body.topic() : "GENERAL")
+                    .setMessage(body.message() != null ? body.message() : "")
+                    .build());
+            return ResponseEntity.ok(Map.of("success", resp.getSuccess()));
+        }).subscribeOn(Schedulers.boundedElastic());
+    }
+
     private ScheduledTaskDto toScheduledDto(ScheduledTaskItem item) {
         return new ScheduledTaskDto(
                 item.getId(),

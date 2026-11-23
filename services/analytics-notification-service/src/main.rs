@@ -38,7 +38,7 @@ use proto::analytics::v1::{
     StreamNotificationsRequest,
 };
 
-use crate::proto::analytics::v1::{CancelScheduledTaskRequest, ListScheduledTasksRequest, ListScheduledTasksResponse, ScheduleTaskRequest, ScheduledTaskItem, UpsertNotificationPreferencesRequest};
+use crate::proto::analytics::v1::{CancelScheduledTaskRequest, ListScheduledTasksRequest, ListScheduledTasksResponse, ScheduleTaskRequest, ScheduledTaskItem, SendContactInquiryRequest, UpsertNotificationPreferencesRequest};
 
 #[derive(Clone, Debug)]
 struct LiveNotification {
@@ -563,6 +563,33 @@ impl AnalyticsNotificationService for Arc<AppState> {
     
          Ok(Response::new(AckResponse { success: true }))
      }
+
+     #[tracing::instrument(skip(self, request))]
+     async fn send_contact_inquiry(
+         &self,
+         request: Request<SendContactInquiryRequest>,
+     ) -> Result<Response<AckResponse>, Status> {
+         crate::telemetry::attach_parent_trace(request.metadata());
+         let req = request.into_inner();
+    
+         let support_email = std::env::var("SUPPORT_EMAIL")
+             .unwrap_or_else(|_| "support@binaq.local".into());
+    
+         let subject = format!("[Binaq {}] Inquiry from {}", req.topic, req.sender_name);
+         let heading = format!("New {} Inquiry", req.topic);
+         let body = format!(
+             "From: {} ({})\n\n{}",
+             req.sender_name, req.sender_email, req.message
+         );
+    
+         self.mailer
+             .send_notification_email(&support_email, &subject, &heading, &body, "/contact")
+             .await
+             .map_err(Status::internal)?;
+    
+         Ok(Response::new(AckResponse { success: true }))
+     }
+
 }
 
 async fn insert_and_broadcast(

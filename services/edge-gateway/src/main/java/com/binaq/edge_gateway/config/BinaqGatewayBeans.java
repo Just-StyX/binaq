@@ -2,8 +2,10 @@ package com.binaq.edge_gateway.config;
 
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.annotation.Order;
 import org.springframework.core.convert.converter.Converter;
 import org.springframework.http.HttpMethod;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.authentication.AbstractAuthenticationToken;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
@@ -16,6 +18,7 @@ import org.springframework.security.web.csrf.CsrfToken;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.reactive.CorsWebFilter;
 import org.springframework.web.cors.reactive.UrlBasedCorsConfigurationSource;
+import org.springframework.web.server.WebExceptionHandler;
 import org.springframework.web.server.WebFilter;
 import org.springframework.web.server.session.CookieWebSessionIdResolver;
 import org.springframework.web.server.session.WebSessionIdResolver;
@@ -121,6 +124,23 @@ public class BinaqGatewayBeans {
             return authorities;
         });
         return converter;
+    }
+
+    @Bean
+    @Order(-2) // Runs before DefaultErrorWebExceptionHandler
+    public WebExceptionHandler invalidatedSessionExceptionHandler() {
+        return (exchange, ex) -> {
+            if (ex instanceof IllegalStateException
+                    && ex.getMessage() != null
+                    && ex.getMessage().contains("Session was invalidated")) {
+                if (exchange.getResponse().isCommitted()) {
+                    return Mono.empty();
+                }
+                exchange.getResponse().setStatusCode(HttpStatus.UNAUTHORIZED);
+                return exchange.getResponse().setComplete();
+            }
+            return Mono.error(ex);
+        };
     }
 
 }

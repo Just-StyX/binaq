@@ -109,4 +109,31 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_active_appointment_per_slot
 CREATE INDEX IF NOT EXISTS idx_office_hour_appointments_student
     ON office_hour_appointments(tenant_id, student_id, booked_at DESC);
 
+CREATE TABLE IF NOT EXISTS blog_posts (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    tenant_id UUID NOT NULL,
+    slug VARCHAR(255) NOT NULL,
+    title VARCHAR(255) NOT NULL,
+    summary TEXT NOT NULL DEFAULT '',
+    content_markdown TEXT NOT NULL DEFAULT '',
+    cover_image_url VARCHAR(512) NOT NULL DEFAULT '',
+    video_media_id VARCHAR(128) NOT NULL DEFAULT '',
+    video_url VARCHAR(512) NOT NULL DEFAULT '',
+    attachments JSONB NOT NULL DEFAULT '[]'::jsonb,
+    tags TEXT[] NOT NULL DEFAULT '{}',
+    author_id UUID NOT NULL,
+    author_name VARCHAR(255) NOT NULL DEFAULT 'Binaq Editorial',
+    is_published BOOLEAN NOT NULL DEFAULT TRUE,
+    reading_time_minutes INT NOT NULL DEFAULT 3,
+    published_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE (tenant_id, slug)
+);
+
+CREATE INDEX IF NOT EXISTS idx_blog_posts_published
+    ON blog_posts(tenant_id, is_published, published_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_blog_posts_tags
+    ON blog_posts USING GIN(tags);
 

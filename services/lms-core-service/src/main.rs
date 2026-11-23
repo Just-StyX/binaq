@@ -26,7 +26,7 @@ use binaq::lms::v1::{
 };
 
 use crate::binaq::lms::v1::{
-    AddLessonRequest, AddLessonResponse, AttachmentItem, BookOfficeHourSlotRequest, CancelOfficeHourAppointmentRequest, CatalogCourseSummary, CourseGradebookResponse, CoursePerformanceItem, CreateCourseRequest, CreateCourseResponse, CreateLessonCommentRequest, CreateOfficeHourSlotRequest, DeleteEntityRequest, EnrollUserRequest, EnrollUserResponse, GetCourseGradebookRequest, GetLearnerPerformanceRequest, LearnerPerformanceResponse, Lesson, LessonCommentItem, LessonGradeItem, ListLessonCommentsRequest, ListLessonCommentsResponse, ListOfficeHourSlotsRequest, ListOfficeHourSlotsResponse, ListPublishedCoursesRequest, ListPublishedCoursesResponse, Module, MutateResponse, OfficeHourAppointmentItem, OfficeHourSlotItem, QuizOption, QuizQuestion, StudentGradebookRow, ToggleCommentResolvedRequest, UpdateCourseRequest, UpdateLessonRequest, UpdateModuleRequest,
+    AddLessonRequest, AddLessonResponse, AttachmentItem, BlogPostItem, BookOfficeHourSlotRequest, CancelOfficeHourAppointmentRequest, CatalogCourseSummary, CourseGradebookResponse, CoursePerformanceItem, CreateBlogPostRequest, CreateCourseRequest, CreateCourseResponse, CreateLessonCommentRequest, CreateOfficeHourSlotRequest, DeleteEntityRequest, EnrollUserRequest, EnrollUserResponse, GetBlogPostBySlugRequest, GetCourseGradebookRequest, GetLearnerPerformanceRequest, LearnerPerformanceResponse, Lesson, LessonCommentItem, LessonGradeItem, ListBlogPostsRequest, ListBlogPostsResponse, ListLessonCommentsRequest, ListLessonCommentsResponse, ListOfficeHourSlotsRequest, ListOfficeHourSlotsResponse, ListPublishedCoursesRequest, ListPublishedCoursesResponse, Module, MutateResponse, OfficeHourAppointmentItem, OfficeHourSlotItem, QuizOption, QuizQuestion, StudentGradebookRow, ToggleCommentResolvedRequest, UpdateBlogPostRequest, UpdateCourseRequest, UpdateLessonRequest, UpdateModuleRequest,
 };
 
 #[derive(FromRow)]
@@ -1728,6 +1728,464 @@ impl LmsCoreService for LmsServiceImpl {
         Ok(Response::new(MutateResponse { success: true }))
     }
 
+        #[tracing::instrument(skip(self, request))]
+    async fn list_blog_posts(
+        &self,
+        request: Request<ListBlogPostsRequest>,
+    ) -> Result<Response<ListBlogPostsResponse>, Status> {
+        crate::telemetry::attach_parent_trace(request.metadata());
+        let req = request.into_inner();
+        let ctx = req
+            .ctx
+            .ok_or_else(|| Status::invalid_argument("Missing RequestContext"))?;
+        let tenant_id = Uuid::parse_str(&ctx.tenant_id)
+            .map_err(|_| Status::invalid_argument("Invalid tenant_id"))?;
+        let tag_filter = req.tag_filter.trim().to_string();
+
+        let rows = sqlx::query_as::<
+            _,
+            (
+                Uuid,
+                String,
+                String,
+                String,
+                String,
+                String,
+                String,
+                String,
+                serde_json::Value,
+                Vec<String>,
+                Uuid,
+                String,
+                bool,
+                i32,
+                String,
+                String,
+            ),
+        >(
+            r#"
+            SELECT
+                id,
+                slug,
+                title,
+                summary,
+                content_markdown,
+                cover_image_url,
+                video_media_id,
+                video_url,
+                attachments,
+                tags,
+                author_id,
+                author_name,
+                is_published,
+                reading_time_minutes,
+                to_char(published_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+                to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
+            FROM blog_posts
+            WHERE tenant_id = $1
+              AND ($2::BOOL = TRUE OR is_published = TRUE)
+              AND ($3 = '' OR $3 = ANY(tags))
+            ORDER BY published_at DESC
+            LIMIT 100
+            "#,
+        )
+        .bind(tenant_id)
+        .bind(req.include_drafts)
+        .bind(&tag_filter)
+        .fetch_all(&self.db)
+        .await
+        .map_err(|e| Status::internal(e.to_string()))?;
+
+        let posts = rows
+            .into_iter()
+            .map(|r| {
+                let attachments: Vec<AttachmentItem> = serde_json::from_value::<
+                    Vec<serde_json::Value>,
+                >(r.8)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|v| AttachmentItem {
+                    name: v["name"].as_str().unwrap_or("attachment").to_string(),
+                    file_type: v["fileType"]
+                        .as_str()
+                        .or_else(|| v["file_type"].as_str())
+                        .unwrap_or("OTHER")
+                        .to_string(),
+                    url: v["url"].as_str().unwrap_or("").to_string(),
+                })
+                .collect();
+
+                BlogPostItem {
+                    id: r.0.to_string(),
+                    slug: r.1,
+                    title: r.2,
+                    summary: r.3,
+                    content_markdown: r.4,
+                    cover_image_url: r.5,
+                    video_media_id: r.6,
+                    video_url: r.7,
+                    attachments,
+                    tags: r.9,
+                    author_id: r.10.to_string(),
+                    author_name: r.11,
+                    is_published: r.12,
+                    reading_time_minutes: r.13,
+                    published_at: r.14,
+                    updated_at: r.15,
+                }
+            })
+            .collect();
+
+        Ok(Response::new(ListBlogPostsResponse { posts }))
+    }
+
+    #[tracing::instrument(skip(self, request))]
+    async fn get_blog_post_by_slug(
+        &self,
+        request: Request<GetBlogPostBySlugRequest>,
+    ) -> Result<Response<BlogPostItem>, Status> {
+        crate::telemetry::attach_parent_trace(request.metadata());
+        let req = request.into_inner();
+        let ctx = req
+            .ctx
+            .ok_or_else(|| Status::invalid_argument("Missing RequestContext"))?;
+        let tenant_id = Uuid::parse_str(&ctx.tenant_id)
+            .map_err(|_| Status::invalid_argument("Invalid tenant_id"))?;
+
+        let row = sqlx::query_as::<
+            _,
+            (
+                Uuid,
+                String,
+                String,
+                String,
+                String,
+                String,
+                String,
+                String,
+                serde_json::Value,
+                Vec<String>,
+                Uuid,
+                String,
+                bool,
+                i32,
+                String,
+                String,
+            ),
+        >(
+            r#"
+            SELECT
+                id,
+                slug,
+                title,
+                summary,
+                content_markdown,
+                cover_image_url,
+                video_media_id,
+                video_url,
+                attachments,
+                tags,
+                author_id,
+                author_name,
+                is_published,
+                reading_time_minutes,
+                to_char(published_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+                to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
+            FROM blog_posts
+            WHERE tenant_id = $1 AND slug = $2
+            "#,
+        )
+        .bind(tenant_id)
+        .bind(req.slug.trim())
+        .fetch_optional(&self.db)
+        .await
+        .map_err(|e| Status::internal(e.to_string()))?;
+
+        let r = row.ok_or_else(|| Status::not_found("Blog post not found"))?;
+        let attachments: Vec<AttachmentItem> = serde_json::from_value::<Vec<serde_json::Value>>(r.8)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|v| AttachmentItem {
+                name: v["name"].as_str().unwrap_or("attachment").to_string(),
+                file_type: v["fileType"]
+                    .as_str()
+                    .or_else(|| v["file_type"].as_str())
+                    .unwrap_or("OTHER")
+                    .to_string(),
+                url: v["url"].as_str().unwrap_or("").to_string(),
+            })
+            .collect();
+
+        Ok(Response::new(BlogPostItem {
+            id: r.0.to_string(),
+            slug: r.1,
+            title: r.2,
+            summary: r.3,
+            content_markdown: r.4,
+            cover_image_url: r.5,
+            video_media_id: r.6,
+            video_url: r.7,
+            attachments,
+            tags: r.9,
+            author_id: r.10.to_string(),
+            author_name: r.11,
+            is_published: r.12,
+            reading_time_minutes: r.13,
+            published_at: r.14,
+            updated_at: r.15,
+        }))
+    }
+
+    #[tracing::instrument(skip(self, request))]
+    async fn create_blog_post(
+        &self,
+        request: Request<CreateBlogPostRequest>,
+    ) -> Result<Response<BlogPostItem>, Status> {
+        crate::telemetry::attach_parent_trace(request.metadata());
+        let req = request.into_inner();
+        let ctx = req
+            .ctx
+            .ok_or_else(|| Status::invalid_argument("Missing RequestContext"))?;
+        let tenant_id = Uuid::parse_str(&ctx.tenant_id)
+            .map_err(|_| Status::invalid_argument("Invalid tenant_id"))?;
+        let author_id = Uuid::parse_str(&ctx.user_id)
+            .map_err(|_| Status::invalid_argument("Invalid user_id"))?;
+
+        let post_id = Uuid::new_v4();
+        let slug = if req.slug.trim().is_empty() {
+            slugify_title(&req.title)
+        } else {
+            slugify_title(&req.slug)
+        };
+        let reading_mins = estimate_reading_minutes(&req.content_markdown);
+        let author_name = if req.author_name.trim().is_empty() {
+            "Binaq Editorial".to_string()
+        } else {
+            req.author_name.trim().to_string()
+        };
+
+        let attachments_json = serde_json::to_value(
+            req.attachments
+                .iter()
+                .map(|a| {
+                    serde_json::json!({
+                        "name": a.name,
+                        "fileType": a.file_type,
+                        "url": a.url
+                    })
+                })
+                .collect::<Vec<_>>(),
+        )
+        .unwrap_or_else(|_| serde_json::json!([]));
+
+        let res = sqlx::query_as::<_, (String, String)>(
+            r#"
+            INSERT INTO blog_posts (
+                id, tenant_id, slug, title, summary, content_markdown,
+                cover_image_url, video_media_id, video_url, attachments,
+                tags, author_id, author_name, is_published, reading_time_minutes
+            )
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+            RETURNING
+                to_char(published_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+                to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
+            "#,
+        )
+        .bind(post_id)
+        .bind(tenant_id)
+        .bind(&slug)
+        .bind(req.title.trim())
+        .bind(req.summary.trim())
+        .bind(&req.content_markdown)
+        .bind(req.cover_image_url.trim())
+        .bind(req.video_media_id.trim())
+        .bind(req.video_url.trim())
+        .bind(&attachments_json)
+        .bind(&req.tags)
+        .bind(author_id)
+        .bind(&author_name)
+        .bind(req.is_published)
+        .bind(reading_mins)
+        .fetch_one(&self.db)
+        .await;
+
+                let (published_at, updated_at) = match res {
+            Ok(ts) => ts,
+            Err(sqlx::Error::Database(db_err)) if db_err.is_unique_violation() => {
+                return Err(Status::already_exists(
+                    "A blog post with this slug already exists",
+                ));
+            }
+            Err(e) => return Err(Status::internal(e.to_string())),
+        };
+
+        Ok(Response::new(BlogPostItem {
+            id: post_id.to_string(),
+            slug,
+            title: req.title.trim().to_string(),
+            summary: req.summary.trim().to_string(),
+            content_markdown: req.content_markdown,
+            cover_image_url: req.cover_image_url.trim().to_string(),
+            video_media_id: req.video_media_id.trim().to_string(),
+            video_url: req.video_url.trim().to_string(),
+            attachments: req.attachments,
+            tags: req.tags,
+            author_id: author_id.to_string(),
+            author_name,
+            is_published: req.is_published,
+            reading_time_minutes: reading_mins,
+            published_at,
+            updated_at,
+        }))
+    }
+
+    #[tracing::instrument(skip(self, request))]
+    async fn update_blog_post(
+        &self,
+        request: Request<UpdateBlogPostRequest>,
+    ) -> Result<Response<BlogPostItem>, Status> {
+        crate::telemetry::attach_parent_trace(request.metadata());
+        let req = request.into_inner();
+        let ctx = req
+            .ctx
+            .ok_or_else(|| Status::invalid_argument("Missing RequestContext"))?;
+        let tenant_id = Uuid::parse_str(&ctx.tenant_id)
+            .map_err(|_| Status::invalid_argument("Invalid tenant_id"))?;
+        let post_id = Uuid::parse_str(&req.post_id)
+            .map_err(|_| Status::invalid_argument("Invalid post_id"))?;
+
+        let slug = if req.slug.trim().is_empty() {
+            slugify_title(&req.title)
+        } else {
+            slugify_title(&req.slug)
+        };
+        let reading_mins = estimate_reading_minutes(&req.content_markdown);
+
+        let attachments_json = serde_json::to_value(
+            req.attachments
+                .iter()
+                .map(|a| {
+                    serde_json::json!({
+                        "name": a.name,
+                        "fileType": a.file_type,
+                        "url": a.url
+                    })
+                })
+                .collect::<Vec<_>>(),
+        )
+        .unwrap_or_else(|_| serde_json::json!([]));
+
+        let row = sqlx::query_as::<_, (Uuid, String, String, String)>(
+            r#"
+            UPDATE blog_posts
+            SET slug = $3,
+                title = $4,
+                summary = $5,
+                content_markdown = $6,
+                cover_image_url = $7,
+                video_media_id = $8,
+                video_url = $9,
+                attachments = $10,
+                tags = $11,
+                is_published = $12,
+                reading_time_minutes = $13,
+                updated_at = NOW()
+            WHERE id = $1 AND tenant_id = $2
+            RETURNING
+                author_id,
+                author_name,
+                to_char(published_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+                to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
+            "#,
+        )
+        .bind(post_id)
+        .bind(tenant_id)
+        .bind(&slug)
+        .bind(req.title.trim())
+        .bind(req.summary.trim())
+        .bind(&req.content_markdown)
+        .bind(req.cover_image_url.trim())
+        .bind(req.video_media_id.trim())
+        .bind(req.video_url.trim())
+        .bind(&attachments_json)
+        .bind(&req.tags)
+        .bind(req.is_published)
+        .bind(reading_mins)
+        .fetch_optional(&self.db)
+        .await
+        .map_err(|e| Status::internal(e.to_string()))?;
+
+        let (author_id, author_name, published_at, updated_at) =
+            row.ok_or_else(|| Status::not_found("Blog post not found"))?;
+
+        Ok(Response::new(BlogPostItem {
+            id: post_id.to_string(),
+            slug,
+            title: req.title.trim().to_string(),
+            summary: req.summary.trim().to_string(),
+            content_markdown: req.content_markdown,
+            cover_image_url: req.cover_image_url.trim().to_string(),
+            video_media_id: req.video_media_id.trim().to_string(),
+            video_url: req.video_url.trim().to_string(),
+            attachments: req.attachments,
+            tags: req.tags,
+            author_id: author_id.to_string(),
+            author_name,
+            is_published: req.is_published,
+            reading_time_minutes: reading_mins,
+            published_at,
+            updated_at,
+        }))
+    }
+
+    #[tracing::instrument(skip(self, request))]
+    async fn delete_blog_post(
+        &self,
+        request: Request<DeleteEntityRequest>,
+    ) -> Result<Response<MutateResponse>, Status> {
+        crate::telemetry::attach_parent_trace(request.metadata());
+        let req = request.into_inner();
+        let ctx = req
+            .ctx
+            .ok_or_else(|| Status::invalid_argument("Missing RequestContext"))?;
+        let tenant_id = Uuid::parse_str(&ctx.tenant_id)
+            .map_err(|_| Status::invalid_argument("Invalid tenant_id"))?;
+        let post_id = Uuid::parse_str(&req.id)
+            .map_err(|_| Status::invalid_argument("Invalid post_id"))?;
+
+        sqlx::query("DELETE FROM blog_posts WHERE id = $1 AND tenant_id = $2")
+            .bind(post_id)
+            .bind(tenant_id)
+            .execute(&self.db)
+            .await
+            .map_err(|e| Status::internal(e.to_string()))?;
+
+        Ok(Response::new(MutateResponse { success: true }))
+    }
+
+}
+
+fn slugify_title(raw: &str) -> String {
+    let cleaned: String = raw
+        .to_lowercase()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
+    let collapsed: String = cleaned
+        .split('-')
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join("-");
+    if collapsed.is_empty() {
+        format!("post-{}", &Uuid::new_v4().to_string()[..8])
+    } else {
+        collapsed
+    }
+}
+
+fn estimate_reading_minutes(markdown: &str) -> i32 {
+    let words = markdown.split_whitespace().count();
+    ((words as f64 / 200.0).ceil() as i32).max(1)
 }
 
 #[tokio::main]

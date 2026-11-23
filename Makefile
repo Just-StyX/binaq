@@ -63,7 +63,7 @@ test-rust: ## Run Cargo unit tests for Rust gRPC microservices
 test-go: ## Run Go unit tests for media-server-service
 	cd services/media-server-service && go test ./...
 
-smoke-test: ## Run 9-stage end-to-end smoke test against running stack
+smoke-test: ## Run 13-stage end-to-end smoke test against running stack
 	@test -n "$(CLIENT_SECRET)" || (echo "Error: CLIENT_SECRET is not set. Export CLIENT_SECRET or add it to .env.test" && exit 1)
 	@chmod +x scripts/smoke-test.sh
 	./scripts/smoke-test.sh

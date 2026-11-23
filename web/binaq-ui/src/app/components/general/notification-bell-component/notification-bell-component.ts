@@ -78,11 +78,23 @@ export class NotificationBellComponent implements OnInit, OnDestroy {
 
   private connectSse(): void {
     this.eventSource = new EventSource('/api/v1/notifications/stream');
+
     this.eventSource.addEventListener('notification', (event: MessageEvent) => {
       const incoming: NotificationDto = JSON.parse(event.data);
       this.notifications.update((list) => [incoming, ...list]);
       this.unreadCount.update((c) => c + 1);
     });
+
+    this.eventSource.onerror = () => {
+      this.http.get<{ isAuthenticated: boolean }>('/api/me').subscribe({
+        next: (me) => {
+          if (!me.isAuthenticated) {
+            this.eventSource?.close();
+          }
+        },
+        error: () => this.eventSource?.close(),
+      });
+    };
   }
 
   openNotification(n: NotificationDto): void {

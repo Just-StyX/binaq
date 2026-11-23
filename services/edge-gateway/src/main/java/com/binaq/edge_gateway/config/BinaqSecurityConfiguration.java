@@ -47,7 +47,7 @@ public class BinaqSecurityConfiguration {
                                 "/", "/index.html", "/api/me",
                                 "/login/oauth2/code/**", "/oauth2/**", "/oauth2/authorization/**", "/.well-known/**",
                                 "/favicon.ico", "/**/*.js", "/**/*.css", "**/oauth2-redirect.html",
-                                "/actuator/**", "/error/**", "/assets/**",
+                                "/actuator/**", "/error/**", "/assets/**", "/api/v1/public/**",
                                 "/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html", "/webjars/**"
                         ).permitAll()
                         .anyExchange().authenticated()
@@ -103,6 +103,9 @@ public class BinaqSecurityConfiguration {
                             }
                         })
                         .requireCsrfProtectionMatcher(exchange -> {
+                            if (exchange.getRequest().getPath().value().startsWith("/api/v1/public/")) {
+                                return ServerWebExchangeMatcher.MatchResult.notMatch();
+                            }
                             HttpMethod method = exchange.getRequest().getMethod();
                             boolean isStateChanging = HttpMethod.POST.equals(method) ||
                                     HttpMethod.PUT.equals(method) ||

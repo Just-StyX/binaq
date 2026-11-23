@@ -42,6 +42,77 @@ service LmsCoreService {
   rpc DeleteOfficeHourSlot (DeleteEntityRequest) returns (MutateResponse);
   rpc BookOfficeHourSlot (BookOfficeHourSlotRequest) returns (OfficeHourAppointmentItem);
   rpc CancelOfficeHourAppointment (CancelOfficeHourAppointmentRequest) returns (MutateResponse);
+
+  // Public & Authorable Blog Posts
+  rpc ListBlogPosts (ListBlogPostsRequest) returns (ListBlogPostsResponse);
+  rpc GetBlogPostBySlug (GetBlogPostBySlugRequest) returns (BlogPostItem);
+  rpc CreateBlogPost (CreateBlogPostRequest) returns (BlogPostItem);
+  rpc UpdateBlogPost (UpdateBlogPostRequest) returns (BlogPostItem);
+  rpc DeleteBlogPost (DeleteEntityRequest) returns (MutateResponse);
+}
+
+message BlogPostItem {
+  string id = 1;
+  string slug = 2;
+  string title = 3;
+  string summary = 4;
+  string content_markdown = 5;
+  string cover_image_url = 6;
+  string video_media_id = 7;
+  string video_url = 8;
+  repeated AttachmentItem attachments = 9;
+  repeated string tags = 10;
+  string author_id = 11;
+  string author_name = 12;
+  bool is_published = 13;
+  int32 reading_time_minutes = 14;
+  string published_at = 15;
+  string updated_at = 16;
+}
+
+message ListBlogPostsRequest {
+  binaq.common.v1.RequestContext ctx = 1;
+  bool include_drafts = 2;
+  string tag_filter = 3;
+}
+
+message ListBlogPostsResponse {
+  repeated BlogPostItem posts = 1;
+}
+
+message GetBlogPostBySlugRequest {
+  binaq.common.v1.RequestContext ctx = 1;
+  string slug = 2;
+}
+
+message CreateBlogPostRequest {
+  binaq.common.v1.RequestContext ctx = 1;
+  string title = 2;
+  string slug = 3;
+  string summary = 4;
+  string content_markdown = 5;
+  string cover_image_url = 6;
+  string video_media_id = 7;
+  string video_url = 8;
+  repeated AttachmentItem attachments = 9;
+  repeated string tags = 10;
+  string author_name = 11;
+  bool is_published = 12;
+}
+
+message UpdateBlogPostRequest {
+  binaq.common.v1.RequestContext ctx = 1;
+  string post_id = 2;
+  string title = 3;
+  string slug = 4;
+  string summary = 5;
+  string content_markdown = 6;
+  string cover_image_url = 7;
+  string video_media_id = 8;
+  string video_url = 9;
+  repeated AttachmentItem attachments = 10;
+  repeated string tags = 11;
+  bool is_published = 12;
 }
 
 message CreateOfficeHourSlotRequest {

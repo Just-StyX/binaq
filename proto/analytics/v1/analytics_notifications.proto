@@ -19,6 +19,14 @@ service AnalyticsNotificationService {
   rpc ScheduleTask (ScheduleTaskRequest) returns (ScheduledTaskItem);
   rpc ListScheduledTasks (ListScheduledTasksRequest) returns (ListScheduledTasksResponse);
   rpc CancelScheduledTask (CancelScheduledTaskRequest) returns (AckResponse);
+  rpc SendContactInquiry (SendContactInquiryRequest) returns (AckResponse);
+}
+
+message SendContactInquiryRequest {
+  string sender_name = 1;
+  string sender_email = 2;
+  string topic = 3;
+  string message = 4;
 }
 
 message UpsertNotificationPreferencesRequest {
