@@ -8,5 +8,7 @@ public record CatalogCourseDto(
         int moduleCount,
         int lessonCount,
         boolean isEnrolled,
-        double completionPercentage
+        double completionPercentage,
+        double averageRating,
+        int reviewCount
 ) {}

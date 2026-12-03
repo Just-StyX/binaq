@@ -1,8 +1,23 @@
 services:
+  angular-builder:
+    image: ${REGISTRY}/binaq-angular-builder:${IMAGE_TAG}
+    container_name: binaq-angular-builder
+    volumes:
+      - angular_static:/var/www/angular
+
+  media-volume-init:
+    image: alpine:3.20
+    container_name: binaq-media-volume-init
+    command: ["sh", "-c", "mkdir -p /app/storage/media/raw /app/storage/media/attachments /app/storage/media/blog && chown -R 1002:1001 /app/storage/media && chmod -R 775 /app/storage/media"]
+    volumes:
+      - media_storage:/app/storage/media
+
   caddy:
     image: caddy:2.8-alpine
     container_name: binaq-caddy
     restart: unless-stopped
+    environment:
+      DOMAIN: ${DOMAIN}
     ports:
       - "80:80"
       - "443:443"
@@ -21,37 +36,31 @@ services:
     container_name: binaq-nginx
     restart: unless-stopped
     volumes:
-      - ./infra/nginx/nginx.prod.conf:/etc/nginx/nginx.conf:ro
+      - ./infra/prod/nginx.prod.conf:/etc/nginx/nginx.conf:ro
       - angular_static:/var/www/angular:ro
     networks:
       - binaq-internal
     depends_on:
-      - edge-gateway
-      - media-server
-      - keycloak
+      angular-builder:
+        condition: service_completed_successfully
+      edge-gateway:
+        condition: service_started
+      media-server:
+        condition: service_started
+      keycloak:
+        condition: service_started
 
   coturn:
     image: coturn/coturn:4.6.2
     container_name: binaq-coturn
     restart: unless-stopped
     network_mode: host
+    environment:
+      TURN_AUTH_SECRET: ${TURN_AUTH_SECRET}
     volumes:
       - ./infra/coturn/turnserver.conf:/etc/coturn/turnserver.conf:ro
       - caddy_data:/certs:ro
     command: ["-c", "/etc/coturn/turnserver.conf"]
-
-  minio:
-    image: minio/minio:RELEASE.2025-02-07T23-21-09Z
-    container_name: binaq-minio
-    restart: unless-stopped
-    command: server /data --console-address ":9001"
-    environment:
-      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
-    volumes:
-      - minio_data:/data
-    networks:
-      - binaq-internal
 
   postgres:
     image: pgvector/pgvector:pg17
@@ -88,18 +97,34 @@ services:
     networks:
       - binaq-internal
 
+  vault:
+    image: hashicorp/vault:1.18
+    container_name: binaq-vault
+    restart: unless-stopped
+    cap_add:
+      - IPC_LOCK
+    environment:
+      VAULT_ADDR: http://127.0.0.1:8200
+    volumes:
+      - vault_data:/vault/file
+    networks:
+      - binaq-internal
+
   keycloak:
     image: quay.io/keycloak/keycloak:26.8.2
     container_name: binaq-keycloak
     restart: unless-stopped
-    command: start --http-relative-path=/auth --optimized
+    command: start --http-relative-path=/auth --import-realm
     environment:
       KC_DB: postgres
       KC_DB_URL: jdbc:postgresql://postgres:5432/binaq_keycloak
       KC_DB_USERNAME: ${POSTGRES_USER}
       KC_DB_PASSWORD: ${POSTGRES_PASSWORD}
       KC_HOSTNAME: https://${DOMAIN}/auth
+      KC_HOSTNAME_STRICT: "false"
       KC_PROXY_HEADERS: xforwarded
+    volumes:
+      - ./infra/keycloak/binaq-realm.json:/opt/keycloak/data/import/realm-export.json:ro
     networks:
       - binaq-internal
     depends_on:
@@ -109,88 +134,152 @@ services:
     image: ${REGISTRY}/binaq-lms-core:${IMAGE_TAG}
     restart: unless-stopped
     environment:
-      DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/binaq_lms
-      RABBITMQ_URL: amqp://${RABBITMQ_USER}:${RABBITMQ_PASSWORD}@rabbitmq:5672/%2f
+      VAULT_ADDR: http://vault:8200
+      VAULT_TOKEN: ${VAULT_TOKEN}
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
     deploy:
       replicas: 2
     networks:
       - binaq-internal
+    depends_on:
+      - postgres
+      - rabbitmq
+      - vault
 
   lxp-overlay:
     image: ${REGISTRY}/binaq-lxp-overlay:${IMAGE_TAG}
     restart: unless-stopped
     environment:
-      DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/binaq_lxp
-      RABBITMQ_URL: amqp://${RABBITMQ_USER}:${RABBITMQ_PASSWORD}@rabbitmq:5672/%2f
+      VAULT_ADDR: http://vault:8200
+      VAULT_TOKEN: ${VAULT_TOKEN}
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
     deploy:
       replicas: 2
     networks:
       - binaq-internal
+    depends_on:
+      - postgres
+      - rabbitmq
+      - vault
+
+  analytics-notification:
+    image: ${REGISTRY}/binaq-analytics-notification:${IMAGE_TAG}
+    restart: unless-stopped
+    environment:
+      VAULT_ADDR: http://vault:8200
+      VAULT_TOKEN: ${VAULT_TOKEN}
+      PUBLIC_BASE_URL: https://${DOMAIN}
+      SUPPORT_EMAIL: ${SUPPORT_EMAIL}
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+    networks:
+      - binaq-internal
+    depends_on:
+      - postgres
+      - rabbitmq
+      - vault
 
   media-server:
     image: ${REGISTRY}/binaq-media-server:${IMAGE_TAG}
     container_name: binaq-media-server
     restart: unless-stopped
     environment:
+      VAULT_ADDR: http://vault:8200
+      VAULT_TOKEN: ${VAULT_TOKEN}
       CDN_BASE_URL: https://${DOMAIN}/stream
       SIGNALING_HOST: wss://${DOMAIN}
       WEBRTC_PUBLIC_IP: ${PUBLIC_SERVER_IP}
       TURN_SERVER_URL: turns:turn.${DOMAIN}:5349?transport=tcp
       TURN_AUTH_SECRET: ${TURN_AUTH_SECRET}
-      S3_ENDPOINT: http://minio:9000
-      S3_BUCKET: binaq-media
-      S3_ACCESS_KEY: ${MINIO_ROOT_USER}
-      S3_SECRET_KEY: ${MINIO_ROOT_PASSWORD}
       KC_JWK_SET_URI: http://keycloak:8080/auth/realms/binaq/protocol/openid-connect/certs
-      MEDIA_SIGNING_SECRET: ${MEDIA_SIGNING_SECRET}
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+    volumes:
+      - media_storage:/app/storage/media
     ports:
       - "8443:8443/tcp"
       - "8443:8443/udp"
     networks:
       - binaq-internal
+    depends_on:
+      media-volume-init:
+        condition: service_completed_successfully
+      rabbitmq:
+        condition: service_started
+      vault:
+        condition: service_started
 
   composition-layer:
     image: ${REGISTRY}/binaq-composition-layer:${IMAGE_TAG}
     restart: unless-stopped
+    volumes:
+      - media_storage:/app/storage/media
     environment:
+      SERVER_PORT: 8081
       JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=75.0 -XX:MaxDirectMemorySize=256m"
+      VAULT_ADDR: http://vault:8200
+      VAULT_TOKEN: ${VAULT_TOKEN}
       LMS_CORE_GRPC_TARGET: static://lms-core:50051
       LXP_OVERLAY_GRPC_TARGET: static://lxp-overlay:50052
       MEDIA_SERVER_GRPC_TARGET: static://media-server:50053
+      ANALYTICS_SERVICE_HOST: analytics-notification
+      ANALYTICS_SERVICE_PORT: 50054
+      RABBITMQ_HOST: rabbitmq
       KC_ISSUER_URI: https://${DOMAIN}/auth/realms/binaq
       KC_JWK_SET_URI: http://keycloak:8080/auth/realms/binaq/protocol/openid-connect/certs
-      S3_ENDPOINT: http://minio:9000
-      S3_BUCKET: binaq-media
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
     deploy:
       replicas: 2
     networks:
       - binaq-internal
+    depends_on:
+      media-volume-init:
+        condition: service_completed_successfully
+      lms-core:
+        condition: service_started
+      lxp-overlay:
+        condition: service_started
+      analytics-notification:
+        condition: service_started
+      media-server:
+        condition: service_started
+      vault:
+        condition: service_started
 
   edge-gateway:
     image: ${REGISTRY}/binaq-edge-gateway:${IMAGE_TAG}
     restart: unless-stopped
     environment:
+      SERVER_PORT: 8000
       JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=75.0 -XX:MaxDirectMemorySize=256m"
+      VAULT_ADDR: http://vault:8200
+      VAULT_TOKEN: ${VAULT_TOKEN}
       COMPOSITION_URI: http://composition-layer:8081
       MEDIA_SERVER_URI: http://media-server:8090
+      KC_PUBLIC_URL: https://${DOMAIN}/auth
+      KC_INTERNAL_URL: http://keycloak:8080/auth
       KC_ISSUER_URI: https://${DOMAIN}/auth/realms/binaq
-      REDIS_HOST: redis
-      REDIS_PASSWORD: ${REDIS_PASSWORD}
+      APP_LOGOUT_URL: https://${DOMAIN}/auth/realms/binaq/protocol/openid-connect/logout
+      APP_POST_LOGOUT_REDIRECT_URI: https://${DOMAIN}
+      redis-host: redis
+      redis-port: 6379
+      redis-secret: ${REDIS_PASSWORD}
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
     networks:
       - binaq-internal
+    depends_on:
+      - composition-layer
+      - media-server
+      - redis
+      - keycloak
+      - vault
 
 volumes:
   caddy_data:
   caddy_config:
-  minio_data:
+  media_storage:
   postgres_data:
   redis_data:
   rabbitmq_data:
+  vault_data:
   angular_static:
 
 networks:

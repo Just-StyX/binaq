@@ -23,7 +23,7 @@
             Browse Catalog
           </a>
 
-           @if (auth.canAuthor()) {
+          @if (auth.canAuthor()) {
             <button
               type="button"
               (click)="startNewLiveClass()"
@@ -46,7 +46,7 @@
             >
               + Upload Video
             </button>
-        } @else {
+          } @else {
             <form (ngSubmit)="joinRoomByCode()" class="flex items-center gap-1.5">
               <input
                 type="text"
@@ -64,7 +64,14 @@
               </button>
             </form>
           }
+          <a
+            routerLink="/playground"
+            class="rounded-xl border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-xs font-bold text-indigo-700 transition hover:bg-indigo-100"
+          >
+            STEM Playground
+          </a>
           <binaq-notification-bell-component />
+          
           <button
             type="button"
             (click)="signOut()"
@@ -100,7 +107,7 @@
       <section class="mb-12">
         <div class="mb-4 flex items-center justify-between">
           <h2 class="text-lg font-semibold text-slate-900">
-            Assigned Courses 
+            Assigned Courses
             <!-- <span class="text-sm font-normal text-slate-500">(LMS)</span> -->
           </h2>
         </div>
@@ -159,7 +166,6 @@
           }
         </div>
       </section>
-
 
       <div class="mb-12">
         <binaq-student-performance-component />
@@ -243,13 +249,14 @@
       </section>
     }
   </div>
+  <binaq-footer-component />
 </div>
 
 @if (showUploadModal()) {
   <binaq-upload-modal-component
     (close)="showUploadModal.set(false)"
     (uploaded)="onContentUploaded()"
-    />
+  />
 }
 @if (showCreateCourseModal()) {
   <binaq-create-course-modal-component

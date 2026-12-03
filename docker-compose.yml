@@ -168,6 +168,26 @@ services:
       - rabbitmq
       - vault
 
+  code-runner:
+    build:
+      context: .
+      dockerfile: services/code-runner-service/Dockerfile
+    container_name: binaq-code-runner
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:rw,exec,nosuid,size=256m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 1g
+    cpus: 1.0
+    ports:
+      - "50055:50055"
+    networks:
+      - binaq-network
+
   analytics-notification:
     build:
       context: .
@@ -199,6 +219,7 @@ services:
       LMS_CORE_GRPC_TARGET: static://lms-core:50051
       LXP_OVERLAY_GRPC_TARGET: static://lxp-overlay:50052
       MEDIA_SERVER_GRPC_TARGET: static://media-server:50053
+      CODE_RUNNER_GRPC_TARGET: static://code-runner:50055
       KC_ISSUER_URI: http://localhost/auth/realms/binaq
       KC_JWK_SET_URI: http://keycloak:8080/auth/realms/binaq/protocol/openid-connect/certs
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
@@ -216,6 +237,8 @@ services:
       lxp-overlay:
         condition: service_started
       media-server:
+        condition: service_started
+      code-runner:
         condition: service_started
       keycloak:
         condition: service_started

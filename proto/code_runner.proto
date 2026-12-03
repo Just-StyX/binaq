@@ -1,0 +1,27 @@
+syntax = "proto3";
+package binaq.playground.v1;
+
+import "common.proto";
+
+option java_multiple_files = true;
+option java_package = "com.binaq.proto.playground.v1";
+option go_package = "binaq/code-runner-service/gen/playground/v1;playgroundv1";
+
+service CodeRunnerService {
+  rpc ExecuteCode (ExecuteCodeRequest) returns (ExecuteCodeResponse);
+}
+
+message ExecuteCodeRequest {
+  binaq.common.v1.RequestContext ctx = 1;
+  string language = 2; // rust, c, java, go, python
+  string source_code = 3;
+  string stdin = 4;
+}
+
+message ExecuteCodeResponse {
+  string stdout = 1;
+  string stderr = 2;
+  int32 exit_code = 3;
+  int64 execution_time_ms = 4;
+  bool timed_out = 5;
+}

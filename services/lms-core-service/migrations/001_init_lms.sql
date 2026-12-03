@@ -137,3 +137,38 @@ CREATE INDEX IF NOT EXISTS idx_blog_posts_published
 CREATE INDEX IF NOT EXISTS idx_blog_posts_tags
     ON blog_posts USING GIN(tags);
 
+CREATE TABLE IF NOT EXISTS course_reviews (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    tenant_id UUID NOT NULL,
+    course_id UUID NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
+    user_id UUID NOT NULL,
+    reviewer_name VARCHAR(255) NOT NULL DEFAULT 'Learner',
+    rating INT NOT NULL CHECK (rating BETWEEN 1 AND 5),
+    comment TEXT NOT NULL DEFAULT '',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE (tenant_id, course_id, user_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_course_reviews_course
+    ON course_reviews(tenant_id, course_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS quiz_attempts (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    tenant_id UUID NOT NULL,
+    course_id UUID NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
+    lesson_id UUID NOT NULL REFERENCES lessons(id) ON DELETE CASCADE,
+    user_id UUID NOT NULL,
+    student_name VARCHAR(255) NOT NULL DEFAULT 'Learner',
+    score_pct DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    status VARCHAR(32) NOT NULL DEFAULT 'GRADED', -- 'GRADED', 'NEEDS_REVIEW'
+    answers_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    instructor_feedback TEXT NOT NULL DEFAULT '',
+    submitted_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    graded_at TIMESTAMPTZ
+);
+
+CREATE INDEX IF NOT EXISTS idx_quiz_attempts_lesson_user
+    ON quiz_attempts(tenant_id, lesson_id, user_id, submitted_at DESC);
+
+

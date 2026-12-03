@@ -1,4 +1,5 @@
 import { Component, computed, inject, OnInit, signal } from '@angular/core';
+import { FooterComponent } from '../footer-component/footer-component';
 import { DashboardResponse, DashboardService } from '../../binaq-utils/core/services/dashboard-service';
 import { CommonModule } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
@@ -12,7 +13,7 @@ import { PlatformAnalyticsComponent } from '../platform-analytics-component/plat
 import { NotificationBellComponent } from '../notification-bell-component/notification-bell-component';
 
 @Component({
-  imports: [CommonModule, RouterLink, FormsModule, UploadModalComponent, CreateCourseModalComponent, StudentPerformanceComponent, PlatformAnalyticsComponent, NotificationBellComponent],
+  imports: [CommonModule, RouterLink, FormsModule, UploadModalComponent, CreateCourseModalComponent, StudentPerformanceComponent, PlatformAnalyticsComponent, NotificationBellComponent, FooterComponent],
   selector: 'binaq-lms-lxp-unified-component',
   styleUrl: './lms-lxp-unified-component.css',
   templateUrl: './lms-lxp-unified-component.html',

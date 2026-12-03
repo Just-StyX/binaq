@@ -38,6 +38,9 @@ spring:
         media-server:
           target: ${MEDIA_SERVER_GRPC_TARGET:static://localhost:50053}
           negotiation-type: plaintext
+        code-runner:
+          target: ${CODE_RUNNER_GRPC_TARGET:static://localhost:50055}
+          negotiation-type: plaintext
 
   webflux:
     multipart:

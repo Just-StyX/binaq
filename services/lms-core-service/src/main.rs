@@ -26,7 +26,7 @@ use binaq::lms::v1::{
 };
 
 use crate::binaq::lms::v1::{
-    AddLessonRequest, AddLessonResponse, AttachmentItem, BlogPostItem, BookOfficeHourSlotRequest, CancelOfficeHourAppointmentRequest, CatalogCourseSummary, CourseGradebookResponse, CoursePerformanceItem, CreateBlogPostRequest, CreateCourseRequest, CreateCourseResponse, CreateLessonCommentRequest, CreateOfficeHourSlotRequest, DeleteEntityRequest, EnrollUserRequest, EnrollUserResponse, GetBlogPostBySlugRequest, GetCourseGradebookRequest, GetLearnerPerformanceRequest, LearnerPerformanceResponse, Lesson, LessonCommentItem, LessonGradeItem, ListBlogPostsRequest, ListBlogPostsResponse, ListLessonCommentsRequest, ListLessonCommentsResponse, ListOfficeHourSlotsRequest, ListOfficeHourSlotsResponse, ListPublishedCoursesRequest, ListPublishedCoursesResponse, Module, MutateResponse, OfficeHourAppointmentItem, OfficeHourSlotItem, QuizOption, QuizQuestion, StudentGradebookRow, ToggleCommentResolvedRequest, UpdateBlogPostRequest, UpdateCourseRequest, UpdateLessonRequest, UpdateModuleRequest,
+    AddLessonRequest, AddLessonResponse, AttachmentItem, BlogPostItem, BookOfficeHourSlotRequest, CancelOfficeHourAppointmentRequest, CatalogCourseSummary, CourseGradebookResponse, CoursePerformanceItem, CourseReviewItem, CreateBlogPostRequest, CreateCourseRequest, CreateCourseResponse, CreateLessonCommentRequest, CreateOfficeHourSlotRequest, DeleteEntityRequest, EnrollUserRequest, EnrollUserResponse, GetBlogPostBySlugRequest, GetCourseGradebookRequest, GetLearnerPerformanceRequest, GradeQuizAttemptRequest, LearnerPerformanceResponse, Lesson, LessonCommentItem, LessonGradeItem, ListBlogPostsRequest, ListBlogPostsResponse, ListCourseReviewsRequest, ListCourseReviewsResponse, ListLessonCommentsRequest, ListLessonCommentsResponse, ListOfficeHourSlotsRequest, ListOfficeHourSlotsResponse, ListPublishedCoursesRequest, ListPublishedCoursesResponse, ListQuizAttemptsRequest, ListQuizAttemptsResponse, Module, MutateResponse, OfficeHourAppointmentItem, OfficeHourSlotItem, QuizAnswerEntry, QuizAttemptItem, QuizOption, QuizQuestion, StudentGradebookRow, SubmitQuizAttemptRequest, ToggleCommentResolvedRequest, UpdateBlogPostRequest, UpdateCourseRequest, UpdateLessonRequest, UpdateModuleRequest, UpsertCourseReviewRequest,
 };
 
 #[derive(FromRow)]
@@ -55,6 +55,22 @@ struct QuizQuestionJson {
     options: Vec<QuizOptionJson>,
     expected_answer: String,
 }
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct QuizAnswerJson {
+    question_id: String,
+    prompt_markdown: String,
+    question_type: String,
+    #[serde(default)]
+    selected_option_ids: Vec<String>,
+    #[serde(default)]
+    open_answer_text: String,
+    #[serde(default)]
+    is_correct: bool,
+    #[serde(default)]
+    points_awarded: f64,
+}
+
 
 pub struct LmsServiceImpl {
     db: PgPool,
@@ -94,50 +110,57 @@ impl LmsCoreService for LmsServiceImpl {
         let user_id = Uuid::parse_str(&ctx.user_id)
             .map_err(|_| Status::invalid_argument("Invalid user_id"))?;
 
-        let rows: Vec<(Uuid, String, Option<String>, Uuid, i64, i64, bool, f64)> = sqlx::query_as(
-            r#"
-            SELECT
-                c.id,
-                c.title,
-                c.description,
-                c.instructor_id,
-                COUNT(DISTINCT m.id) AS module_count,
-                COUNT(DISTINCT l.id) AS lesson_count,
-                (e.id IS NOT NULL) AS is_enrolled,
-                COALESCE(e.completion_pct::float8, 0.0) AS completion_percentage
-            FROM courses c
-            LEFT JOIN modules m ON m.course_id = c.id
-            LEFT JOIN lessons l ON l.module_id = m.id
-            LEFT JOIN enrollments e
-                ON e.course_id = c.id AND e.user_id = $2 AND e.tenant_id = $1
-            WHERE c.tenant_id = $1 AND c.is_published = TRUE
-            GROUP BY c.id, c.title, c.description, c.instructor_id, c.created_at, e.id, e.completion_pct
-            ORDER BY c.created_at DESC
-            "#,
-        )
-        .bind(tenant_id)
-        .bind(user_id)
-        .fetch_all(&self.db)
-        .await
-        .map_err(|e| Status::internal(e.to_string()))?;
+             let rows: Vec<(Uuid, String, Option<String>, Uuid, i64, i64, bool, f64, f64, i64)> = sqlx::query_as(
+         r#"
+         SELECT
+             c.id,
+             c.title,
+             c.description,
+             c.instructor_id,
+             COUNT(DISTINCT m.id) AS module_count,
+             COUNT(DISTINCT l.id) AS lesson_count,
+             (e.id IS NOT NULL) AS is_enrolled,
+             COALESCE(e.completion_pct::float8, 0.0) AS completion_percentage,
+             COALESCE(ROUND(AVG(r.rating)::numeric, 1)::float8, 0.0) AS average_rating,
+             COUNT(DISTINCT r.id) AS review_count
+         FROM courses c
+         LEFT JOIN modules m ON m.course_id = c.id
+         LEFT JOIN lessons l ON l.module_id = m.id
+         LEFT JOIN enrollments e
+             ON e.course_id = c.id AND e.user_id = $2 AND e.tenant_id = $1
+         LEFT JOIN course_reviews r
+             ON r.course_id = c.id AND r.tenant_id = $1
+         WHERE c.tenant_id = $1 AND c.is_published = TRUE
+         GROUP BY c.id, c.title, c.description, c.instructor_id, c.created_at, e.id, e.completion_pct
+         ORDER BY c.created_at DESC
+         "#,
+     )
+     .bind(tenant_id)
+     .bind(user_id)
+     .fetch_all(&self.db)
+     .await
+     .map_err(|e| Status::internal(e.to_string()))?;
 
-        let courses = rows
-            .into_iter()
-            .map(
-                |(id, title, description, instructor_id, mod_cnt, les_cnt, is_enrolled, pct)| {
-                    CatalogCourseSummary {
-                        id: id.to_string(),
-                        title,
-                        description: description.unwrap_or_default(),
-                        instructor_id: instructor_id.to_string(),
-                        module_count: mod_cnt as i32,
-                        lesson_count: les_cnt as i32,
-                        is_enrolled,
-                        completion_percentage: pct,
-                    }
-                },
-            )
-            .collect();
+     let courses = rows
+         .into_iter()
+         .map(
+
+             |(id, title, description, instructor_id, mod_cnt, les_cnt, is_enrolled, pct, avg_rating, rev_cnt)| {
+                 CatalogCourseSummary {
+                     id: id.to_string(),
+                     title,
+                     description: description.unwrap_or_default(),
+                     instructor_id: instructor_id.to_string(),
+                     module_count: mod_cnt as i32,
+                     lesson_count: les_cnt as i32,
+                     is_enrolled,
+                     completion_percentage: pct,
+                     average_rating: avg_rating,
+                     review_count: rev_cnt as i32,
+                 }
+             },
+         )
+         .collect();
 
         Ok(Response::new(ListPublishedCoursesResponse { courses }))
     }
@@ -2163,6 +2186,541 @@ impl LmsCoreService for LmsServiceImpl {
         Ok(Response::new(MutateResponse { success: true }))
     }
 
+    #[tracing::instrument(skip(self, request))]
+    async fn upsert_course_review(
+        &self,
+        request: Request<UpsertCourseReviewRequest>,
+    ) -> Result<Response<CourseReviewItem>, Status> {
+        crate::telemetry::attach_parent_trace(request.metadata());
+        let req = request.into_inner();
+        let ctx = req
+            .ctx
+            .ok_or_else(|| Status::invalid_argument("Missing RequestContext"))?;
+
+        let tenant_id = Uuid::parse_str(&ctx.tenant_id)
+            .map_err(|_| Status::invalid_argument("Invalid tenant_id"))?;
+        let user_id = Uuid::parse_str(&ctx.user_id)
+            .map_err(|_| Status::invalid_argument("Invalid user_id"))?;
+        let course_id = Uuid::parse_str(&req.course_id)
+            .map_err(|_| Status::invalid_argument("Invalid course_id"))?;
+
+        if !(1..=5).contains(&req.rating) {
+            return Err(Status::invalid_argument("Rating must be between 1 and 5"));
+        }
+
+        // Require active or completed enrollment before reviewing
+        let is_enrolled: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM enrollments WHERE tenant_id = $1 AND user_id = $2 AND course_id = $3)",
+        )
+        .bind(tenant_id)
+        .bind(user_id)
+        .bind(course_id)
+        .fetch_one(&self.db)
+        .await
+        .map_err(|e| Status::internal(e.to_string()))?;
+
+        if !is_enrolled {
+            return Err(Status::permission_denied(
+                "You must enroll in this course before submitting a review",
+            ));
+        }
+
+        let reviewer_name = if req.reviewer_name.trim().is_empty() {
+            "Learner".to_string()
+        } else {
+            req.reviewer_name.trim().to_string()
+        };
+
+        let (review_id, updated_at): (Uuid, String) = sqlx::query_as(
+            r#"
+            INSERT INTO course_reviews (id, tenant_id, course_id, user_id, reviewer_name, rating, comment, updated_at)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, NOW())
+            ON CONFLICT (tenant_id, course_id, user_id)
+            DO UPDATE SET
+                reviewer_name = EXCLUDED.reviewer_name,
+                rating = EXCLUDED.rating,
+                comment = EXCLUDED.comment,
+                updated_at = NOW()
+            RETURNING id, to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
+            "#,
+        )
+        .bind(Uuid::new_v4())
+        .bind(tenant_id)
+        .bind(course_id)
+        .bind(user_id)
+        .bind(&reviewer_name)
+        .bind(req.rating)
+        .bind(req.comment.trim())
+        .fetch_one(&self.db)
+        .await
+        .map_err(|e| Status::internal(e.to_string()))?;
+
+        Ok(Response::new(CourseReviewItem {
+            id: review_id.to_string(),
+            course_id: course_id.to_string(),
+            user_id: user_id.to_string(),
+            reviewer_name,
+            rating: req.rating,
+            comment: req.comment.trim().to_string(),
+            updated_at,
+        }))
+    }
+
+    #[tracing::instrument(skip(self, request))]
+    async fn list_course_reviews(
+        &self,
+        request: Request<ListCourseReviewsRequest>,
+    ) -> Result<Response<ListCourseReviewsResponse>, Status> {
+        crate::telemetry::attach_parent_trace(request.metadata());
+        let req = request.into_inner();
+        let ctx = req
+            .ctx
+            .ok_or_else(|| Status::invalid_argument("Missing RequestContext"))?;
+
+        let tenant_id = Uuid::parse_str(&ctx.tenant_id)
+            .map_err(|_| Status::invalid_argument("Invalid tenant_id"))?;
+        let course_id = Uuid::parse_str(&req.course_id)
+            .map_err(|_| Status::invalid_argument("Invalid course_id"))?;
+
+        let (avg_rating, rev_count): (f64, i64) = sqlx::query_as(
+            r#"
+            SELECT
+                COALESCE(ROUND(AVG(rating)::numeric, 1)::float8, 0.0),
+                COUNT(*)
+            FROM course_reviews
+            WHERE tenant_id = $1 AND course_id = $2
+            "#,
+        )
+        .bind(tenant_id)
+        .bind(course_id)
+        .fetch_one(&self.db)
+        .await
+        .map_err(|e| Status::internal(e.to_string()))?;
+
+        let rows = sqlx::query_as::<_, (Uuid, Uuid, String, i32, String, String)>(
+            r#"
+            SELECT
+                id,
+                user_id,
+                reviewer_name,
+                rating,
+                comment,
+                to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
+            FROM course_reviews
+            WHERE tenant_id = $1 AND course_id = $2
+            ORDER BY updated_at DESC
+            LIMIT 100
+            "#,
+        )
+        .bind(tenant_id)
+        .bind(course_id)
+        .fetch_all(&self.db)
+        .await
+        .map_err(|e| Status::internal(e.to_string()))?;
+
+        let reviews = rows
+            .into_iter()
+            .map(|(id, user_id, reviewer_name, rating, comment, updated_at)| CourseReviewItem {
+                id: id.to_string(),
+                course_id: course_id.to_string(),
+                user_id: user_id.to_string(),
+                reviewer_name,
+                rating,
+                comment,
+                updated_at,
+            })
+            .collect();
+
+        Ok(Response::new(ListCourseReviewsResponse {
+            average_rating: avg_rating,
+            review_count: rev_count as i32,
+            reviews,
+        }))
+    }
+
+        #[tracing::instrument(skip(self, request))]
+    async fn submit_quiz_attempt(
+        &self,
+        request: Request<SubmitQuizAttemptRequest>,
+    ) -> Result<Response<QuizAttemptItem>, Status> {
+        crate::telemetry::attach_parent_trace(request.metadata());
+        let req = request.into_inner();
+        let ctx = req
+            .ctx
+            .ok_or_else(|| Status::invalid_argument("Missing RequestContext"))?;
+
+        let tenant_id = Uuid::parse_str(&ctx.tenant_id)
+            .map_err(|_| Status::invalid_argument("Invalid tenant_id"))?;
+        let user_id = Uuid::parse_str(&ctx.user_id)
+            .map_err(|_| Status::invalid_argument("Invalid user_id"))?;
+        let course_id = Uuid::parse_str(&req.course_id)
+            .map_err(|_| Status::invalid_argument("Invalid course_id"))?;
+        let lesson_id = Uuid::parse_str(&req.lesson_id)
+            .map_err(|_| Status::invalid_argument("Invalid lesson_id"))?;
+
+        let attempt_id = Uuid::new_v4();
+        let student_name = if req.student_name.trim().is_empty() {
+            "Learner".to_string()
+        } else {
+            req.student_name.trim().to_string()
+        };
+        let status_label = if req.has_open_ended {
+            "NEEDS_REVIEW".to_string()
+        } else {
+            "GRADED".to_string()
+        };
+
+        let answers_vec: Vec<QuizAnswerJson> = req
+            .answers
+            .iter()
+            .map(|a| QuizAnswerJson {
+                question_id: a.question_id.clone(),
+                prompt_markdown: a.prompt_markdown.clone(),
+                question_type: a.question_type.clone(),
+                selected_option_ids: a.selected_option_ids.clone(),
+                open_answer_text: a.open_answer_text.clone(),
+                is_correct: a.is_correct,
+                points_awarded: a.points_awarded,
+            })
+            .collect();
+        let answers_json = serde_json::to_value(&answers_vec)
+            .map_err(|e| Status::internal(e.to_string()))?;
+
+        let (submitted_at, graded_at): (String, Option<String>) = sqlx::query_as(
+            r#"
+            INSERT INTO quiz_attempts (
+                id, tenant_id, course_id, lesson_id, user_id, student_name,
+                score_pct, status, answers_json, instructor_feedback, submitted_at, graded_at
+            )
+            VALUES (
+                $1, $2, $3, $4, $5, $6,
+                $7, $8, $9, '', NOW(),
+                CASE WHEN $8 = 'GRADED' THEN NOW() ELSE NULL END
+            )
+            RETURNING
+                to_char(submitted_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+                to_char(graded_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
+            "#,
+        )
+        .bind(attempt_id)
+        .bind(tenant_id)
+        .bind(course_id)
+        .bind(lesson_id)
+        .bind(user_id)
+        .bind(&student_name)
+        .bind(req.score_pct)
+        .bind(&status_label)
+        .bind(&answers_json)
+        .fetch_one(&self.db)
+        .await
+        .map_err(|e| Status::internal(e.to_string()))?;
+
+        // Ensure enrollment exists and update lesson_progress + overall course completion %
+        let enrollment_id: Uuid = sqlx::query_scalar(
+            r#"
+            INSERT INTO enrollments (id, tenant_id, user_id, course_id, status, completion_pct)
+            VALUES ($1, $2, $3, $4, 'ACTIVE', 0.00)
+            ON CONFLICT (tenant_id, user_id, course_id)
+            DO UPDATE SET status = enrollments.status
+            RETURNING id
+            "#,
+        )
+        .bind(Uuid::new_v4())
+        .bind(tenant_id)
+        .bind(user_id)
+        .bind(course_id)
+        .fetch_one(&self.db)
+        .await
+        .map_err(|e| Status::internal(e.to_string()))?;
+
+        sqlx::query(
+            r#"
+            INSERT INTO lesson_progress (enrollment_id, lesson_id, is_completed, quiz_score, watch_time_seconds, updated_at)
+            VALUES ($1, $2, TRUE, $3, 0, NOW())
+            ON CONFLICT (enrollment_id, lesson_id)
+            DO UPDATE SET
+                is_completed = TRUE,
+                quiz_score = EXCLUDED.quiz_score,
+                updated_at = NOW()
+            "#,
+        )
+        .bind(enrollment_id)
+        .bind(lesson_id)
+        .bind(req.score_pct)
+        .execute(&self.db)
+        .await
+        .map_err(|e| Status::internal(e.to_string()))?;
+
+        let (total_lessons, completed_lessons): (i64, i64) = sqlx::query_as(
+            r#"
+            SELECT
+                COUNT(l.id) AS total_lessons,
+                COUNT(lp.lesson_id) FILTER (WHERE lp.is_completed = TRUE) AS completed_lessons
+            FROM modules m
+            JOIN lessons l ON l.module_id = m.id
+            LEFT JOIN lesson_progress lp
+                ON lp.lesson_id = l.id AND lp.enrollment_id = $2
+            WHERE m.course_id = $1
+            "#,
+        )
+        .bind(course_id)
+        .bind(enrollment_id)
+        .fetch_one(&self.db)
+        .await
+        .map_err(|e| Status::internal(e.to_string()))?;
+
+        let pct = if total_lessons > 0 {
+            (completed_lessons as f64 / total_lessons as f64) * 100.0
+        } else {
+            0.0
+        };
+        let enroll_status = if pct >= 100.0 && total_lessons > 0 {
+            "COMPLETED"
+        } else {
+            "ACTIVE"
+        };
+
+        sqlx::query(
+            r#"
+            UPDATE enrollments
+            SET completion_pct = ROUND($1::numeric, 2),
+                status = $2,
+                completed_at = CASE WHEN $2 = 'COMPLETED' THEN NOW() ELSE completed_at END
+            WHERE id = $3
+            "#,
+        )
+        .bind(pct)
+        .bind(enroll_status)
+        .bind(enrollment_id)
+        .execute(&self.db)
+        .await
+        .map_err(|e| Status::internal(e.to_string()))?;
+
+        Ok(Response::new(QuizAttemptItem {
+            id: attempt_id.to_string(),
+            course_id: course_id.to_string(),
+            lesson_id: lesson_id.to_string(),
+            user_id: user_id.to_string(),
+            student_name,
+            score_pct: req.score_pct,
+            status: status_label,
+            answers: req.answers,
+            instructor_feedback: String::new(),
+            submitted_at,
+            graded_at: graded_at.unwrap_or_default(),
+        }))
+    }
+
+    #[tracing::instrument(skip(self, request))]
+    async fn list_quiz_attempts(
+        &self,
+        request: Request<ListQuizAttemptsRequest>,
+    ) -> Result<Response<ListQuizAttemptsResponse>, Status> {
+        crate::telemetry::attach_parent_trace(request.metadata());
+        let req = request.into_inner();
+        let ctx = req
+            .ctx
+            .ok_or_else(|| Status::invalid_argument("Missing RequestContext"))?;
+
+        let tenant_id = Uuid::parse_str(&ctx.tenant_id)
+            .map_err(|_| Status::invalid_argument("Invalid tenant_id"))?;
+        let user_id = Uuid::parse_str(&ctx.user_id)
+            .map_err(|_| Status::invalid_argument("Invalid user_id"))?;
+        let lesson_id = Uuid::parse_str(&req.lesson_id)
+            .map_err(|_| Status::invalid_argument("Invalid lesson_id"))?;
+
+        let rows = sqlx::query_as::<
+            _,
+            (
+                Uuid,
+                Uuid,
+                Uuid,
+                String,
+                f64,
+                String,
+                serde_json::Value,
+                String,
+                String,
+                Option<String>,
+            ),
+        >(
+            r#"
+            SELECT
+                id,
+                course_id,
+                user_id,
+                student_name,
+                score_pct::float8,
+                status,
+                answers_json,
+                instructor_feedback,
+                to_char(submitted_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+                to_char(graded_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
+            FROM quiz_attempts
+            WHERE tenant_id = $1
+              AND lesson_id = $2
+              AND ($3::BOOL = TRUE OR user_id = $4)
+            ORDER BY submitted_at DESC
+            LIMIT 100
+            "#,
+        )
+                .bind(tenant_id)
+        .bind(lesson_id)
+        .bind(req.all_students)
+        .bind(user_id)
+        .fetch_all(&self.db)
+        .await
+        .map_err(|e| Status::internal(e.to_string()))?;
+
+        let attempts = rows
+            .into_iter()
+            .map(
+                |(
+                    id,
+                    course_id,
+                    uid,
+                    student_name,
+                    score_pct,
+                    status,
+                    answers_val,
+                    instructor_feedback,
+                    submitted_at,
+                    graded_at,
+                )| {
+                    let parsed_answers: Vec<QuizAnswerJson> =
+                        serde_json::from_value(answers_val).unwrap_or_default();
+                    let answers = parsed_answers
+                        .into_iter()
+                        .map(|a| QuizAnswerEntry {
+                            question_id: a.question_id,
+                            prompt_markdown: a.prompt_markdown,
+                            question_type: a.question_type,
+                            selected_option_ids: a.selected_option_ids,
+                            open_answer_text: a.open_answer_text,
+                            is_correct: a.is_correct,
+                            points_awarded: a.points_awarded,
+                        })
+                        .collect();
+
+                    QuizAttemptItem {
+                        id: id.to_string(),
+                        course_id: course_id.to_string(),
+                        lesson_id: lesson_id.to_string(),
+                        user_id: uid.to_string(),
+                        student_name,
+                        score_pct,
+                        status,
+                        answers,
+                        instructor_feedback,
+                        submitted_at,
+                        graded_at: graded_at.unwrap_or_default(),
+                    }
+                },
+            )
+            .collect();
+
+        Ok(Response::new(ListQuizAttemptsResponse { attempts }))
+    }
+
+    #[tracing::instrument(skip(self, request))]
+    async fn grade_quiz_attempt(
+        &self,
+        request: Request<GradeQuizAttemptRequest>,
+    ) -> Result<Response<QuizAttemptItem>, Status> {
+        crate::telemetry::attach_parent_trace(request.metadata());
+        let req = request.into_inner();
+        let ctx = req
+            .ctx
+            .ok_or_else(|| Status::invalid_argument("Missing RequestContext"))?;
+
+        let tenant_id = Uuid::parse_str(&ctx.tenant_id)
+            .map_err(|_| Status::invalid_argument("Invalid tenant_id"))?;
+        let attempt_id = Uuid::parse_str(&req.attempt_id)
+            .map_err(|_| Status::invalid_argument("Invalid attempt_id"))?;
+
+        let answers_vec: Vec<QuizAnswerJson> = req
+            .graded_answers
+            .iter()
+            .map(|a| QuizAnswerJson {
+                question_id: a.question_id.clone(),
+                prompt_markdown: a.prompt_markdown.clone(),
+                question_type: a.question_type.clone(),
+                selected_option_ids: a.selected_option_ids.clone(),
+                open_answer_text: a.open_answer_text.clone(),
+                is_correct: a.is_correct,
+                points_awarded: a.points_awarded,
+            })
+            .collect();
+        let answers_json = serde_json::to_value(&answers_vec)
+            .map_err(|e| Status::internal(e.to_string()))?;
+
+        let row = sqlx::query_as::<_, (Uuid, Uuid, Uuid, String, String, String)>(
+            r#"
+            UPDATE quiz_attempts
+            SET score_pct = $3,
+                status = 'GRADED',
+                answers_json = $4,
+                instructor_feedback = $5,
+                graded_at = NOW()
+            WHERE id = $1 AND tenant_id = $2
+            RETURNING
+                course_id,
+                lesson_id,
+                user_id,
+                student_name,
+                to_char(submitted_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+                to_char(graded_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
+            "#,
+        )
+        .bind(attempt_id)
+        .bind(tenant_id)
+        .bind(req.updated_score_pct)
+        .bind(&answers_json)
+        .bind(req.instructor_feedback.trim())
+        .fetch_optional(&self.db)
+        .await
+        .map_err(|e| Status::internal(e.to_string()))?;
+
+        let (course_id, lesson_id, student_id, student_name, submitted_at, graded_at) =
+            row.ok_or_else(|| Status::not_found("Quiz attempt not found"))?;
+
+        // Sync manually graded score into lesson_progress so gradebook & learner performance stay accurate
+        sqlx::query(
+            r#"
+            UPDATE lesson_progress lp
+            SET quiz_score = $1,
+                updated_at = NOW()
+            FROM enrollments e
+            WHERE lp.enrollment_id = e.id
+              AND e.tenant_id = $2
+              AND e.course_id = $3
+              AND e.user_id = $4
+              AND lp.lesson_id = $5
+            "#,
+        )
+        .bind(req.updated_score_pct)
+        .bind(tenant_id)
+        .bind(course_id)
+        .bind(student_id)
+        .bind(lesson_id)
+        .execute(&self.db)
+        .await
+        .map_err(|e| Status::internal(e.to_string()))?;
+
+        Ok(Response::new(QuizAttemptItem {
+            id: attempt_id.to_string(),
+            course_id: course_id.to_string(),
+            lesson_id: lesson_id.to_string(),
+            user_id: student_id.to_string(),
+            student_name,
+            score_pct: req.updated_score_pct,
+            status: "GRADED".to_string(),
+            answers: req.graded_answers,
+            instructor_feedback: req.instructor_feedback.trim().to_string(),
+            submitted_at,
+            graded_at,
+        }))
+    }
 }
 
 fn slugify_title(raw: &str) -> String {

@@ -34,9 +34,7 @@ public class AnalyticsNotificationController {
     }
 
     @GetMapping("/notifications")
-    public Mono<ResponseEntity<NotificationFeedDto>> listNotifications(
-            @AuthenticationPrincipal Jwt jwt,
-            @RequestParam(defaultValue = "25") int limit) {
+    public Mono<ResponseEntity<NotificationFeedDto>> listNotifications(@AuthenticationPrincipal Jwt jwt, @RequestParam(defaultValue = "25") int limit) {
 
         RequestContext ctx = CompositeLayerUtils.buildContext(jwt);
 
@@ -55,9 +53,7 @@ public class AnalyticsNotificationController {
     }
 
     @PutMapping("/notifications/{notificationId}/read")
-    public Mono<ResponseEntity<Map<String, Boolean>>> markRead(
-            @AuthenticationPrincipal Jwt jwt,
-            @PathVariable String notificationId) {
+    public Mono<ResponseEntity<Map<String, Boolean>>> markRead(@AuthenticationPrincipal Jwt jwt, @PathVariable String notificationId) {
 
         RequestContext ctx = CompositeLayerUtils.buildContext(jwt);
 

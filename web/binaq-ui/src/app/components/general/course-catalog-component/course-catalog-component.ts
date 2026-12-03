@@ -13,6 +13,8 @@ export interface CatalogCourseDto {
   lessonCount: number;
   isEnrolled: boolean;
   completionPercentage: number;
+  averageRating: number;
+  reviewCount: number;
 }
 
 @Component({

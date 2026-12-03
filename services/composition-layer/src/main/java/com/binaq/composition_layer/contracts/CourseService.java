@@ -57,5 +57,9 @@ public interface CourseService {
     Mono<ResponseEntity<Map<String, Boolean>>> deleteOfficeHourSlot(Jwt jwt, String courseId, String slotId);
     Mono<ResponseEntity<OfficeHourAppointmentDto>> bookOfficeHourSlot(Jwt jwt, String courseId, String slotId, BookOfficeHourPayload body);
     Mono<ResponseEntity<Map<String, Boolean>>> cancelOfficeHourAppointment(Jwt jwt, String courseId, String appointmentId);
-
+    Mono<ResponseEntity<CourseReviewsSummaryDto>> listCourseReviews(Jwt jwt, String courseId);
+    Mono<ResponseEntity<CourseReviewDto>> upsertCourseReview(Jwt jwt, String courseId, UpsertCourseReviewPayload body);
+    Mono<ResponseEntity<QuizAttemptDto>> submitQuizAttempt(Jwt jwt, String courseId, String lessonId, SubmitQuizAttemptPayload body);
+    Mono<ResponseEntity<List<QuizAttemptDto>>> listQuizAttempts(Jwt jwt, String courseId, String lessonId, boolean allStudents);
+    Mono<ResponseEntity<QuizAttemptDto>> gradeQuizAttempt(Jwt jwt, String courseId, String lessonId, String attemptId, GradeQuizAttemptPayload body);
 }

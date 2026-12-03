@@ -50,20 +50,39 @@ export const routes: Routes = [
     canActivate: [authGuard],
   },
   {
+    path: 'playground',
+    canActivate: [authGuard],
+    loadComponent: () =>
+      import('./components/general/stem-playground-component/stem-playground-component').then(
+        (m) => m.StemPlaygroundComponent,
+      ),
+  },
+
+  {
     path: 'contact',
-    loadComponent: () => import('./components/general/contact-component/contact-component').then((m) => m.ContactComponent)
+    loadComponent: () =>
+      import('./components/general/contact-component/contact-component').then(
+        (m) => m.ContactComponent,
+      ),
   },
   {
     path: 'terms',
-    loadComponent: () => import('./components/general/terms-component/terms-component').then((m) => m.TermsComponent)
+    loadComponent: () =>
+      import('./components/general/terms-component/terms-component').then((m) => m.TermsComponent),
   },
   {
     path: 'blog',
-    loadComponent: () => import('./components/general/blog-list-component/blog-list-component').then((m) => m.BlogListComponent)
+    loadComponent: () =>
+      import('./components/general/blog-list-component/blog-list-component').then(
+        (m) => m.BlogListComponent,
+      ),
   },
   {
     path: 'blog/:slug',
-    loadComponent: () => import('./components/general/blog-detail-component/blog-detail-component').then((m) => m.BlogDetailComponent)
+    loadComponent: () =>
+      import('./components/general/blog-detail-component/blog-detail-component').then(
+        (m) => m.BlogDetailComponent,
+      ),
   },
 
   { path: '**', redirectTo: '' },

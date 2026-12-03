@@ -1,0 +1,462 @@
+<div class="min-h-screen bg-slate-50 text-slate-900">
+  <header class="border-b border-slate-200 bg-white">
+    <div class="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-6 py-4">
+      <div>
+        <div class="flex items-center gap-2">
+          <a routerLink="/dashboard" class="text-xs font-semibold text-indigo-600 hover:underline">
+            &larr; Dashboard
+          </a>
+          <span class="text-slate-300">/</span>
+          <span class="rounded-full bg-indigo-50 px-2.5 py-0.5 text-[11px] font-bold uppercase text-indigo-700">
+            Interactive Lab
+          </span>
+        </div>
+        <h1 class="mt-1 text-xl font-extrabold tracking-tight text-slate-900">
+          Binaq STEM Playground
+        </h1>
+      </div>
+
+      <div class="inline-flex rounded-xl border border-slate-200 bg-slate-100 p-1 text-xs font-bold">
+        <button
+          type="button"
+          (click)="switchWorkspace('plotter')"
+          [class]="activeWorkspace() === 'plotter' ? 'bg-white text-indigo-600 shadow-xs' : 'text-slate-600 hover:text-slate-900'"
+          class="rounded-lg px-4 py-2 transition"
+        >
+          2D &amp; 3D Math Visualizer
+        </button>
+        <button
+          type="button"
+          (click)="switchWorkspace('code')"
+          [class]="activeWorkspace() === 'code' ? 'bg-white text-indigo-600 shadow-xs' : 'text-slate-600 hover:text-slate-900'"
+          class="rounded-lg px-4 py-2 transition"
+        >
+          Code Runner (Rust, C, Java, Go, Python)
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="mx-auto max-w-7xl px-6 py-6">
+    @if (activeWorkspace() === 'plotter') {
+      <div class="grid grid-cols-1 gap-6 lg:grid-cols-12">
+        <aside class="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs lg:col-span-4">
+          <div class="grid grid-cols-3 gap-1 rounded-xl border border-slate-200 bg-slate-100 p-1 text-[11px] font-bold">
+            <button
+              type="button"
+              (click)="switchPlotMode('3d')"
+              [class]="plotMode() === '3d' ? 'bg-indigo-600 text-white' : 'text-slate-600'"
+              class="rounded-lg py-1.5 transition"
+            >
+              3D Surface
+            </button>
+            <button
+              type="button"
+              (click)="switchPlotMode('param3d')"
+              [class]="plotMode() === 'param3d' ? 'bg-indigo-600 text-white' : 'text-slate-600'"
+              class="rounded-lg py-1.5 transition"
+            >
+              3D Shapes
+            </button>
+            <button
+              type="button"
+              (click)="switchPlotMode('2d')"
+              [class]="plotMode() === '2d' ? 'bg-indigo-600 text-white' : 'text-slate-600'"
+              class="rounded-lg py-1.5 transition"
+            >
+              2D Curve
+            </button>
+            <button
+              type="button"
+              (click)="switchPlotMode('param2d')"
+              [class]="plotMode() === 'param2d' ? 'bg-indigo-600 text-white' : 'text-slate-600'"
+              class="rounded-lg py-1.5 transition"
+            >
+              2D Parametric
+            </button>
+            <button
+              type="button"
+              (click)="switchPlotMode('polar')"
+              [class]="plotMode() === 'polar' ? 'bg-indigo-600 text-white' : 'text-slate-600'"
+              class="col-span-2 rounded-lg py-1.5 transition"
+            >
+              Polar r = f(&theta;)
+            </button>
+          </div>
+
+          @if (plotMode() === '3d') {
+            <div>
+              <label class="block text-xs font-bold text-slate-700">Surface Equation: z = f(x, y)</label>
+              <input
+                type="text"
+                [(ngModel)]="expr3d"
+                (keyup.enter)="renderPlot()"
+                class="mt-1.5 w-full rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 font-mono text-sm text-slate-900 focus:border-indigo-500 focus:bg-white focus:outline-none"
+              />
+              <div class="mt-2.5 flex flex-wrap gap-1.5">
+                @for (p of presets3d; track p.label) {
+                  <button
+                    type="button"
+                    (click)="applyPreset3d(p.expr)"
+                    class="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:border-indigo-300 hover:bg-indigo-50"
+                  >
+                    {{ p.label }}
+                  </button>
+                }
+              </div>
+            </div>
+          }
+
+          @if (plotMode() === 'param3d') {
+            <div class="space-y-2.5">
+              <p class="text-[11px] text-slate-500">Parameters <code>u, v &isin; [0, 2&pi;]</code></p>
+              <div>
+                <label class="block text-[11px] font-bold text-slate-700">x(u, v) =</label>
+                <input
+                  type="text"
+                  [(ngModel)]="param3dX"
+                  (keyup.enter)="renderPlot()"
+                  class="mt-0.5 w-full rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 font-mono text-xs"
+                />
+              </div>
+              <div>
+                <label class="block text-[11px] font-bold text-slate-700">y(u, v) =</label>
+                <input
+                  type="text"
+                  [(ngModel)]="param3dY"
+                  (keyup.enter)="renderPlot()"
+                  class="mt-0.5 w-full rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 font-mono text-xs"
+                />
+              </div>
+              <div>
+                <label class="block text-[11px] font-bold text-slate-700">z(u, v) =</label>
+                <input
+                  type="text"
+                  [(ngModel)]="param3dZ"
+                  (keyup.enter)="renderPlot()"
+                  class="mt-0.5 w-full rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 font-mono text-xs"
+                />
+              </div>
+              <div class="flex flex-wrap gap-1.5 pt-1">
+                @for (p of presetsParam3d; track p.label) {
+                  <button
+                    type="button"
+                    (click)="applyPresetParam3d(p)"
+                    class="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:border-indigo-300 hover:bg-indigo-50"
+                  >
+                    {{ p.label }}
+                  </button>
+                }
+              </div>
+            </div>
+          }
+
+          @if (plotMode() === '2d') {
+            <div>
+              <label class="block text-xs font-bold text-slate-700">Cartesian Equation: y = f(x)</label>
+              <input
+                type="text"
+                [(ngModel)]="expr2d"
+                (keyup.enter)="renderPlot()"
+                class="mt-1.5 w-full rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 font-mono text-sm text-slate-900 focus:border-indigo-500 focus:bg-white focus:outline-none"
+              />
+              <div class="mt-2.5 flex flex-wrap gap-1.5">
+                @for (p of presets2d; track p.label) {
+                  <button
+                    type="button"
+                    (click)="applyPreset2d(p.expr)"
+                    class="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:border-indigo-300 hover:bg-indigo-50"
+                  >
+                    {{ p.label }}
+                  </button>
+                }
+              </div>
+            </div>
+          }
+
+          @if (plotMode() === 'param2d') {
+            <div class="space-y-2.5">
+              <div>
+                <label class="block text-[11px] font-bold text-slate-700">x(t) =</label>
+                <input
+                  type="text"
+                  [(ngModel)]="param2dX"
+                  (keyup.enter)="renderPlot()"
+                  class="mt-0.5 w-full rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 font-mono text-xs"
+                />
+              </div>
+              <div>
+                <label class="block text-[11px] font-bold text-slate-700">y(t) =</label>
+                <input
+                  type="text"
+                  [(ngModel)]="param2dY"
+                  (keyup.enter)="renderPlot()"
+                  class="mt-0.5 w-full rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 font-mono text-xs"
+                />
+              </div>
+              <div>
+                <label class="block text-[11px] font-bold text-slate-700">Max t (rad)</label>
+                <input
+                  type="number"
+                  step="0.5"
+                  [(ngModel)]="param2dMaxT"
+                  (change)="renderPlot()"
+                  class="mt-0.5 w-full rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1 font-mono text-xs"
+                />
+              </div>
+              <div class="flex flex-wrap gap-1.5 pt-1">
+                @for (p of presetsParam2d; track p.label) {
+                  <button
+                    type="button"
+                    (click)="applyPresetParam2d(p)"
+                    class="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:border-indigo-300 hover:bg-indigo-50"
+                  >
+                    {{ p.label }}
+                  </button>
+                }
+              </div>
+            </div>
+          }
+
+                    @if (plotMode() === 'polar') {
+            <div class="space-y-2.5">
+              <div>
+                <label class="block text-xs font-bold text-slate-700">Polar Equation: r = f(theta)</label>
+                <input
+                  type="text"
+                  [(ngModel)]="exprPolar"
+                  (keyup.enter)="renderPlot()"
+                  class="mt-1 w-full rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 font-mono text-sm"
+                />
+              </div>
+              <div>
+                <label class="block text-[11px] font-bold text-slate-700">Max &theta; (rad)</label>
+                <input
+                  type="number"
+                  step="0.5"
+                  [(ngModel)]="polarMaxTheta"
+                  (change)="renderPlot()"
+                  class="mt-0.5 w-full rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1 font-mono text-xs"
+                />
+              </div>
+              <div class="flex flex-wrap gap-1.5 pt-1">
+                @for (p of presetsPolar; track p.label) {
+                  <button
+                    type="button"
+                    (click)="applyPresetPolar(p)"
+                    class="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:border-indigo-300 hover:bg-indigo-50"
+                  >
+                    {{ p.label }}
+                  </button>
+                }
+              </div>
+            </div>
+          }
+
+          @if (plotMode() === '3d' || plotMode() === 'param3d') {
+            <label class="flex cursor-pointer items-center gap-2 text-xs font-semibold text-slate-700">
+              <input
+                type="checkbox"
+                [(ngModel)]="wireframe3d"
+                (change)="renderPlot()"
+                class="rounded text-indigo-600"
+              />
+              Show Mesh Wireframe
+            </label>
+          }
+
+          <div>
+            <div class="flex justify-between text-xs font-semibold text-slate-700">
+              <span>Viewport Scale</span>
+              <span>[-{{ domainRange }}, +{{ domainRange }}]</span>
+            </div>
+            <input
+              type="range"
+              min="2"
+              max="20"
+              step="1"
+              [(ngModel)]="domainRange"
+              (input)="renderPlot()"
+              class="mt-1.5 w-full accent-indigo-600"
+            />
+          </div>
+
+          <details class="rounded-xl border border-slate-200 bg-slate-50/70 p-3 text-xs">
+            <summary class="cursor-pointer select-none font-bold text-slate-700 hover:text-indigo-600">
+              Supported Functions &amp; Constants
+            </summary>
+            <div class="mt-2.5 space-y-2 text-[11px] text-slate-600">
+              <div class="flex flex-wrap gap-1 font-mono">
+                <button type="button" (click)="insertToken('sin(x)')" class="rounded border border-slate-200 bg-white px-1.5 py-0.5 hover:border-indigo-400">sin</button>
+                <button type="button" (click)="insertToken('cos(x)')" class="rounded border border-slate-200 bg-white px-1.5 py-0.5 hover:border-indigo-400">cos</button>
+                <button type="button" (click)="insertToken('tan(x)')" class="rounded border border-slate-200 bg-white px-1.5 py-0.5 hover:border-indigo-400">tan</button>
+                <button type="button" (click)="insertToken('sec(x)')" class="rounded border border-slate-200 bg-white px-1.5 py-0.5 hover:border-indigo-400">sec</button>
+                <button type="button" (click)="insertToken('csc(x)')" class="rounded border border-slate-200 bg-white px-1.5 py-0.5 hover:border-indigo-400">csc</button>
+                <button type="button" (click)="insertToken('cot(x)')" class="rounded border border-slate-200 bg-white px-1.5 py-0.5 hover:border-indigo-400">cot</button>
+                <button type="button" (click)="insertToken('ln(x)')" class="rounded border border-slate-200 bg-white px-1.5 py-0.5 hover:border-indigo-400">ln</button>
+                <button type="button" (click)="insertToken('lg(x)')" class="rounded border border-slate-200 bg-white px-1.5 py-0.5 hover:border-indigo-400">lg</button>
+                <button type="button" (click)="insertToken('exp(x)')" class="rounded border border-slate-200 bg-white px-1.5 py-0.5 hover:border-indigo-400">exp</button>
+                <button type="button" (click)="insertToken('sinc(x)')" class="rounded border border-slate-200 bg-white px-1.5 py-0.5 hover:border-indigo-400">sinc</button>
+                <button type="button" (click)="insertToken('step(x)')" class="rounded border border-slate-200 bg-white px-1.5 py-0.5 hover:border-indigo-400">step</button>
+              </div>
+              <p class="text-[10px] text-slate-500">
+                Also supports <code>arcsin, arccos, arctan, sinh, cosh, tanh, sqrt, abs, pi, e</code>.
+              </p>
+            </div>
+          </details>
+
+          @if (plotError()) {
+            <p class="rounded-lg bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700">
+              {{ plotError() }}
+            </p>
+          }
+
+          <button
+            type="button"
+            (click)="renderPlot()"
+            class="w-full rounded-xl bg-indigo-600 py-2.5 text-xs font-bold text-white shadow-xs transition hover:bg-indigo-500"
+          >
+            Plot Equation
+          </button>
+        </aside>
+
+        <section class="overflow-hidden rounded-2xl border border-slate-200 bg-slate-900 p-4 shadow-xs lg:col-span-8">
+          @if (plotMode() === '3d' || plotMode() === 'param3d') {
+            <div class="mb-2 flex items-center justify-between text-xs text-slate-400">
+              <span>Interactive 3D WebGL Viewport &bull; Drag to rotate, scroll to zoom</span>
+              <span class="font-mono text-sky-400">
+                {{ plotMode() === '3d' ? 'z = ' + expr3d : '(' + param3dX + ', ' + param3dY + ', ' + param3dZ + ')' }}
+              </span>
+            </div>
+            <div #container3d class="h-160 w-full overflow-hidden rounded-xl"></div>
+          } @else {
+            <div class="mb-2 flex items-center justify-between text-xs text-slate-400">
+              <span>
+                {{
+                  plotMode() === 'polar'
+                    ? 'Polar Coordinate Plane (1:1 Aspect)'
+                    : plotMode() === 'param2d'
+                    ? '2D Parametric Plane (1:1 Aspect)'
+                    : '2D Cartesian Coordinate Plane'
+                }}
+              </span>
+              <span class="font-mono text-sky-400">
+                {{
+                  plotMode() === 'polar'
+                    ? 'r = ' + exprPolar
+                    : plotMode() === 'param2d'
+                    ? '(' + param2dX + ', ' + param2dY + ')'
+                    : 'y = ' + expr2d
+                }}
+              </span>
+            </div>
+            <canvas #canvas2d width="820" height="640" class="w-full rounded-xl"></canvas>
+          }
+        </section>
+      </div>
+    }
+    @if (activeWorkspace() === 'code') {
+      <div class="grid grid-cols-1 gap-6 lg:grid-cols-12">
+        <section class="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs lg:col-span-7">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex flex-wrap gap-1.5">
+              @for (lang of languages; track lang.id) {
+                <button
+                  type="button"
+                  (click)="selectLanguage(lang.id)"
+                  [class]="selectedLanguage === lang.id
+                    ? 'bg-indigo-600 text-white shadow-2xs'
+                    : 'border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'"
+                  class="rounded-lg px-3 py-1.5 text-xs font-bold transition"
+                >
+                  {{ lang.label }}
+                </button>
+              }
+            </div>
+
+            <button
+              type="button"
+              [disabled]="runningCode()"
+              (click)="runCode()"
+              class="rounded-xl bg-emerald-600 px-5 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-emerald-500 disabled:opacity-50"
+            >
+              {{ runningCode() ? 'Compiling & Running...' : '▶ Run Code' }}
+            </button>
+          </div>
+
+          <textarea
+            [(ngModel)]="sourceCode"
+            rows="30"
+            spellcheck="false"
+            class="min-h-135 w-full resize-y rounded-xl border border-slate-300 bg-slate-950 p-4 font-mono text-xs leading-relaxed text-slate-100 caret-white focus:border-indigo-500 focus:outline-none"
+          ></textarea>
+
+          <div>
+            <label class="block text-xs font-bold text-slate-700">Standard Input (stdin)</label>
+            <textarea
+              [(ngModel)]="stdinInput"
+              rows="2"
+              placeholder="Optional program input..."
+              class="mt-1 w-full rounded-xl border border-slate-300 bg-slate-50 p-2.5 font-mono text-xs text-slate-900 focus:border-indigo-500 focus:bg-white focus:outline-none"
+            ></textarea>
+          </div>
+        </section>
+
+        <section class="flex flex-col justify-between rounded-2xl border border-slate-200 bg-slate-950 p-5 text-slate-100 shadow-xs lg:col-span-5">
+          <div>
+            <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+              <span class="text-xs font-bold uppercase tracking-wider text-slate-400">
+                Sandbox Terminal Output
+              </span>
+
+              @if (execResult(); as res) {
+                <div class="flex items-center gap-2 text-[11px] font-bold">
+                  <span class="rounded bg-slate-800 px-2 py-0.5 text-slate-300">
+                    {{ res.executionTimeMs }} ms
+                  </span>
+                  <span
+                    [class]="res.exitCode === 0 ? 'bg-emerald-950 text-emerald-400' : 'bg-rose-950 text-rose-400'"
+                    class="rounded px-2 py-0.5"
+                  >
+                    Exit {{ res.exitCode }}
+                  </span>
+                </div>
+              }
+            </div>
+
+            @if (execResult(); as res) {
+              <div class="mt-4 space-y-4 font-mono text-xs">
+                @if (res.stdout) {
+                  <div>
+                    <span class="mb-1 block text-[10px] font-bold uppercase text-emerald-400">stdout</span>
+                    <pre class="max-h-105 overflow-auto whitespace-pre-wrap rounded-xl bg-slate-900 p-3 text-slate-100">{{ res.stdout }}</pre>
+                  </div>
+                }
+
+                @if (res.stderr) {
+                  <div>
+                    <span class="mb-1 block text-[10px] font-bold uppercase text-rose-400">stderr</span>
+                    <pre class="max-h-60 overflow-auto whitespace-pre-wrap rounded-xl bg-rose-950/40 p-3 text-rose-300">{{ res.stderr }}</pre>
+                  </div>
+                }
+
+                @if (!res.stdout && !res.stderr) {
+                  <p class="text-slate-500">(Program exited with no output)</p>
+                }
+              </div>
+            } @else {
+              <p class="mt-12 text-center text-xs text-slate-500">
+                Select a language and click <strong class="text-slate-300">Run Code</strong> to compile and execute in an isolated Linux sandbox.
+              </p>
+            }
+          </div>
+
+          <p class="mt-6 border-t border-slate-800 pt-3 text-[11px] text-slate-500">
+            Sandboxed container: read-only rootfs, 8s execution timeout, resource-capped process limits.
+          </p>
+        </section>
+      </div>
+    }
+  </main>
+</div>
+

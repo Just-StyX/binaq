@@ -5,9 +5,10 @@ import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { AuthStateService } from '../../binaq-utils/core/services/auth-state-service';
 import { BlogAttachmentDto, BlogPostDto } from '../../binaq-utils/core/blog.models';
+import { RichLessonRendererComponent } from '../rich-lesson-renderer-component/rich-lesson-renderer-component';
 
 @Component({
-  imports: [CommonModule, FormsModule, RouterLink],
+  imports: [CommonModule, FormsModule, RouterLink, RichLessonRendererComponent],
   selector: 'binaq-blog-list-component',
   styleUrl: './blog-list-component.css',
   templateUrl: './blog-list-component.html',
@@ -25,6 +26,8 @@ export class BlogListComponent implements OnInit {
   readonly showComposer = signal(false);
   readonly editingPostId = signal<string | null>(null);
   readonly saving = signal(false);
+
+  readonly composerMode = signal<'split' | 'write' | 'preview'>('split');
 
   readonly allTags = computed(() => {
     const set = new Set<string>();
@@ -65,6 +68,20 @@ export class BlogListComponent implements OnInit {
       },
       error: () => this.loading.set(false),
     });
+  }
+
+  uploadAttachment(event: Event): void {
+    const file = (event.target as HTMLInputElement).files?.[0];
+    if (!file) return;
+    const fd = new FormData();
+    fd.append('file', file);
+    this.http.post<BlogAttachmentDto>('/api/v1/blog/media', fd).subscribe((att) => {
+      this.formAttachments = [...this.formAttachments, att];
+    });
+  }
+
+  removeAttachment(url: string): void {
+    this.formAttachments = this.formAttachments.filter((a) => a.url !== url);
   }
 
   selectTag(tag: string): void {

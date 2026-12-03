@@ -1,156 +1,365 @@
 <div class="space-y-6 rounded-2xl border border-indigo-100 bg-indigo-50/30 p-6">
-      <div class="flex flex-wrap items-center justify-between gap-3 border-b border-indigo-100 pb-4">
-        <div>
-          <span class="rounded-full bg-indigo-100 px-2.5 py-0.5 text-[11px] font-bold uppercase text-indigo-700">
-            Interactive Assessment
-          </span>
-          <h3 class="mt-1 text-lg font-bold text-slate-900">
-            Knowledge Check ({{ questions.length }} Question{{ questions.length === 1 ? '' : 's' }})
-          </h3>
-        </div>
+  <!-- Header & Mode Tabs -->
+  <div class="flex flex-wrap items-center justify-between gap-3 border-b border-indigo-100 pb-4">
+    <div>
+      <span class="rounded-full bg-indigo-100 px-2.5 py-0.5 text-[11px] font-bold uppercase text-indigo-700">
+        Interactive Assessment
+      </span>
+      <h3 class="mt-1 text-lg font-bold text-slate-900">
+        Knowledge Check ({{ questions.length }} Question{{ questions.length === 1 ? '' : 's' }})
+      </h3>
+    </div>
 
-        @if (lastScore !== null || computedScore() !== null) {
-          <div class="rounded-xl bg-emerald-600 px-4 py-2 text-right text-white shadow-xs">
-            <span class="block text-[10px] font-bold uppercase tracking-wider opacity-85">Recorded Score</span>
-            <span class="text-lg font-extrabold">
-              {{ (computedScore() ?? lastScore) | number: '1.0-1' }}%
-            </span>
-          </div>
-        }
-      </div>
-
-      @for (q of questions; track q.id; let qIdx = $index) {
-        <div class="space-y-4 rounded-xl border border-slate-200 bg-white p-5 shadow-2xs">
-          <div class="flex items-start justify-between gap-3">
-            <div class="flex-1">
-              <span class="text-xs font-bold uppercase tracking-wide text-indigo-600">
-                Question {{ qIdx + 1 }} &bull;
-                {{
-                  q.questionType === 'MULTI_CHOICE'
-                    ? 'Select All That Apply'
-                    : q.questionType === 'OPEN_ENDED'
-                    ? 'Open-Ended Response'
-                    : 'Single Choice'
-                }}
-              </span>
-              <div class="mt-2">
-                <binaq-rich-lesson-renderer-component [markdown]="q.promptMarkdown" />
-              </div>
-            </div>
-
-            @if (submitted()) {
-              <span
-                [class]="questionResults()[q.id] ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-100 text-rose-700'"
-                class="shrink-0 rounded-full px-2.5 py-1 text-xs font-bold"
-              >
-                {{ questionResults()[q.id] ? 'Correct' : 'Review' }}
-              </span>
-            }
-          </div>
-
-          <!-- Optional Question Diagram / Image -->
-          @if (q.imageUrl) {
-            <div class="overflow-hidden rounded-xl border border-slate-200 bg-slate-50 p-2">
-              <img
-                [src]="q.imageUrl"
-                alt="Question diagram"
-                class="mx-auto max-h-80 rounded-lg object-contain bg-white"
-              />
-            </div>
-          }
-
-          <!-- Optional Question Video Stream -->
-          @if (q.mediaId) {
-            <div class="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-900 px-4 py-3 text-white">
-              <span class="text-xs font-medium">Reference video clip attached to this question</span>
-              <a
-                [routerLink]="['/watch', q.mediaId]"
-                target="_blank"
-                class="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-500"
-              >
-                Watch Video Clip &rarr;
-              </a>
-            </div>
-          }
-
-          <!-- Answer Choices -->
-          @if (q.questionType === 'OPEN_ENDED') {
-            <div>
-              <textarea
-                rows="3"
-                [disabled]="submitted()"
-                [ngModel]="openAnswers()[q.id] || ''"
-                (ngModelChange)="setOpenAnswer(q.id, $event)"
-                placeholder="Type your answer here..."
-                class="w-full rounded-lg border border-slate-300 p-3 text-sm focus:border-indigo-500 focus:outline-none disabled:bg-slate-50"
-              ></textarea>
-
-              @if (submitted() && q.expectedAnswer) {
-                <div class="mt-2 rounded-lg bg-slate-50 p-3 text-xs text-slate-700">
-                  <strong class="text-slate-900">Reference Answer:</strong> {{ q.expectedAnswer }}
-                </div>
-              }
-            </div>
-          } @else {
-            <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              @for (opt of q.options; track opt.id) {
-                <label
-                  [class]="getOptionCardClass(q, opt.id, opt.isCorrect)"
-                  class="flex cursor-pointer flex-col justify-between rounded-xl border p-3.5 transition"
-                >
-                  <div class="flex items-start gap-3">
-                    @if (q.questionType === 'SINGLE_CHOICE') {
-                      <input
-                        type="radio"
-                        [name]="'q_' + q.id"
-                        [disabled]="submitted()"
-                        [checked]="isOptionSelected(q.id, opt.id)"
-                        (change)="selectSingleOption(q.id, opt.id)"
-                        class="mt-1 text-indigo-600 focus:ring-indigo-500"
-                      />
-                    } @else {
-                      <input
-                        type="checkbox"
-                        [disabled]="submitted()"
-                        [checked]="isOptionSelected(q.id, opt.id)"
-                        (change)="toggleMultiOption(q.id, opt.id)"
-                        class="mt-1 rounded text-indigo-600 focus:ring-indigo-500"
-                      />
-                    }
-                    <span class="text-sm font-medium text-slate-800">{{ opt.text }}</span>
-                  </div>
-
-                  @if (opt.imageUrl) {
-                    <img
-                      [src]="opt.imageUrl"
-                      [alt]="opt.text"
-                      class="mt-3 max-h-40 w-full rounded-lg border border-slate-200 bg-white object-contain p-1"
-                    />
-                  }
-                </label>
-              }
-            </div>
-          }
-        </div>
-      }
-
-      <div class="flex items-center justify-end gap-3 pt-2">
-        @if (submitted()) {
-          <button
-            type="button"
-            (click)="resetQuiz()"
-            class="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-          >
-            Retake Quiz
-          </button>
-        }
+    <div class="flex flex-wrap items-center gap-2">
+      <div class="inline-flex rounded-xl border border-slate-200 bg-white p-1 text-xs font-semibold shadow-2xs">
         <button
           type="button"
-          [disabled]="submitted() || questions.length === 0"
-          (click)="submitQuiz()"
-          class="rounded-lg bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-indigo-500 disabled:opacity-50"
+          (click)="activeTab.set('quiz')"
+          [class]="activeTab() === 'quiz' ? 'bg-indigo-600 text-white' : 'text-slate-600 hover:text-slate-900'"
+          class="rounded-lg px-3 py-1 transition"
         >
-          Submit Answers & Record Score
+          Take Quiz
         </button>
+        <button
+          type="button"
+          (click)="activeTab.set('history')"
+          [class]="activeTab() === 'history' ? 'bg-indigo-600 text-white' : 'text-slate-600 hover:text-slate-900'"
+          class="rounded-lg px-3 py-1 transition"
+        >
+          My Attempts ({{ myAttempts().length }})
+        </button>
+        @if (auth.canAuthor()) {
+          <button
+            type="button"
+            (click)="activeTab.set('review')"
+            [class]="activeTab() === 'review' ? 'bg-indigo-600 text-white' : 'text-slate-600 hover:text-slate-900'"
+            class="rounded-lg px-3 py-1 transition"
+          >
+            Instructor Grading ({{ allStudentAttempts().length }})
+          </button>
+        }
       </div>
+
+      @if (lastScore !== null || computedScore() !== null) {
+        <div class="rounded-xl bg-emerald-600 px-4 py-1.5 text-right text-white shadow-xs">
+          <span class="block text-[9px] font-bold uppercase tracking-wider opacity-85">Latest Score</span>
+          <span class="text-base font-extrabold">
+            {{ (computedScore() ?? lastScore) | number: '1.0-1' }}%
+          </span>
+        </div>
+      }
     </div>
+  </div>
+
+  <!-- TAB 1: TAKE QUIZ -->
+  @if (activeTab() === 'quiz') {
+    @for (q of questions; track q.id; let qIdx = $index) {
+      <div class="space-y-4 rounded-xl border border-slate-200 bg-white p-5 shadow-2xs">
+        <div class="flex items-start justify-between gap-3">
+          <div class="flex-1">
+            <span class="text-xs font-bold uppercase tracking-wide text-indigo-600">
+              Question {{ qIdx + 1 }} &bull;
+              {{
+                q.questionType === 'MULTI_CHOICE'
+                  ? 'Select All That Apply'
+                  : q.questionType === 'OPEN_ENDED'
+                  ? 'Open-Ended Response'
+                  : 'Single Choice'
+              }}
+            </span>
+            <div class="mt-2">
+              <binaq-rich-lesson-renderer-component [markdown]="q.promptMarkdown" />
+            </div>
+          </div>
+
+          @if (submitted()) {
+            <span
+              [class]="questionResults()[q.id] ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-800'"
+              class="shrink-0 rounded-full px-2.5 py-1 text-xs font-bold"
+            >
+              {{
+                q.questionType === 'OPEN_ENDED'
+                  ? 'Submitted for Review'
+                  : questionResults()[q.id]
+                  ? 'Correct'
+                  : 'Review'
+              }}
+            </span>
+          }
+        </div>
+
+        @if (q.imageUrl) {
+          <div class="overflow-hidden rounded-xl border border-slate-200 bg-slate-50 p-2">
+            <img
+              [src]="q.imageUrl"
+              alt="Question diagram"
+              class="mx-auto max-h-80 rounded-lg bg-white object-contain"
+            />
+          </div>
+        }
+
+        @if (q.mediaId) {
+          <div class="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-900 px-4 py-3 text-white">
+            <span class="text-xs font-medium">Reference video clip attached to this question</span>
+            <a
+              [routerLink]="['/watch', q.mediaId]"
+              target="_blank"
+              class="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-500"
+            >
+              Watch Video Clip &rarr;
+            </a>
+          </div>
+        }
+
+        @if (q.questionType === 'OPEN_ENDED') {
+          <div>
+            <textarea
+              rows="3"
+              [disabled]="submitted()"
+              [ngModel]="openAnswers()[q.id] || ''"
+              (ngModelChange)="setOpenAnswer(q.id, $event)"
+              placeholder="Type your detailed response here..."
+              class="w-full rounded-lg border border-slate-300 p-3 text-sm focus:border-indigo-500 focus:outline-none disabled:bg-slate-50"
+            ></textarea>
+
+            @if (submitted() && q.expectedAnswer) {
+              <div class="mt-2 rounded-lg bg-slate-50 p-3 text-xs text-slate-700">
+                <strong class="text-slate-900">Reference Answer:</strong> {{ q.expectedAnswer }}
+              </div>
+            }
+          </div>
+        } @else {
+          <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            @for (opt of q.options; track opt.id) {
+              <label
+                [class]="getOptionCardClass(q, opt.id, opt.isCorrect)"
+                class="flex cursor-pointer flex-col justify-between rounded-xl border p-3.5 transition"
+              >
+                <div class="flex items-start gap-3">
+                  @if (q.questionType === 'SINGLE_CHOICE') {
+                    <input
+                      type="radio"
+                      [name]="'q_' + q.id"
+                      [disabled]="submitted()"
+                      [checked]="isOptionSelected(q.id, opt.id)"
+                      (change)="selectSingleOption(q.id, opt.id)"
+                      class="mt-1 text-indigo-600 focus:ring-indigo-500"
+                    />
+                  } @else {
+                    <input
+                      type="checkbox"
+                      [disabled]="submitted()"
+                      [checked]="isOptionSelected(q.id, opt.id)"
+                      (change)="toggleMultiOption(q.id, opt.id)"
+                      class="mt-1 rounded text-indigo-600 focus:ring-indigo-500"
+                    />
+                  }
+                  <span class="text-sm font-medium text-slate-800">{{ opt.text }}</span>
+                </div>
+
+                @if (opt.imageUrl) {
+                  <img
+                    [src]="opt.imageUrl"
+                    [alt]="opt.text"
+                    class="mt-3 max-h-40 w-full rounded-lg border border-slate-200 bg-white object-contain p-1"
+                  />
+                }
+              </label>
+            }
+          </div>
+        }
+      </div>
+    }
+
+    <div class="flex items-center justify-end gap-3 pt-2">
+      @if (submitted()) {
+        <button
+          type="button"
+          (click)="resetQuiz()"
+          class="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+        >
+          Retake Quiz
+        </button>
+      }
+      <button
+        type="button"
+        [disabled]="submitted() || submitting() || questions.length === 0"
+        (click)="submitQuiz()"
+        class="rounded-lg bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-indigo-500 disabled:opacity-50"
+      >
+        {{ submitting() ? 'Saving Attempt...' : 'Submit Answers & Record Score' }}
+      </button>
+    </div>
+  }
+
+  <!-- TAB 2: LEARNER ATTEMPT HISTORY -->
+  @if (activeTab() === 'history') {
+    <div class="space-y-3">
+      @for (att of myAttempts(); track att.id; let idx = $index) {
+        <div class="rounded-xl border border-slate-200 bg-white p-4 shadow-2xs">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <span class="text-xs font-bold text-slate-900">
+                Attempt #{{ myAttempts().length - idx }}
+              </span>
+              <span class="ml-2 text-xs text-slate-500">
+                {{ att.submittedAt | date: 'medium' }}
+              </span>
+            </div>
+
+            <div class="flex items-center gap-2">
+              <span
+                [class]="att.status === 'GRADED'
+                  ? 'bg-emerald-100 text-emerald-700'
+                  : 'bg-amber-100 text-amber-800'"
+                class="rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase"
+              >
+                {{ att.status === 'GRADED' ? 'Graded' : 'Pending Instructor Review' }}
+              </span>
+              <span class="rounded-lg bg-indigo-50 px-2.5 py-1 text-xs font-extrabold text-indigo-700">
+                {{ att.scorePct | number: '1.0-1' }}%
+              </span>
+            </div>
+          </div>
+
+          @if (att.instructorFeedback) {
+            <div class="mt-3 rounded-lg border border-indigo-100 bg-indigo-50/60 p-3 text-xs text-slate-800">
+              <strong class="text-indigo-900">Instructor Feedback:</strong> {{ att.instructorFeedback }}
+            </div>
+          }
+        </div>
+      } @empty {
+        <p class="rounded-xl border border-slate-200 bg-white py-8 text-center text-xs text-slate-400">
+          You have not submitted any attempts for this quiz yet.
+        </p>
+      }
+    </div>
+  }
+
+  <!-- TAB 3: INSTRUCTOR MANUAL GRADING QUEUE -->
+  @if (activeTab() === 'review' && auth.canAuthor()) {
+    <div class="space-y-4">
+            @for (att of allStudentAttempts(); track att.id) {
+        <div class="rounded-xl border border-slate-200 bg-white p-4 shadow-2xs">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p class="text-xs font-bold text-slate-900">{{ att.studentName }}</p>
+              <span class="text-[11px] text-slate-500">
+                Submitted {{ att.submittedAt | date: 'medium' }}
+              </span>
+            </div>
+
+            <div class="flex items-center gap-2">
+              <span
+                [class]="att.status === 'GRADED'
+                  ? 'bg-emerald-100 text-emerald-700'
+                  : 'bg-amber-100 text-amber-800'"
+                class="rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase"
+              >
+                {{ att.status === 'GRADED' ? 'Graded' : 'Needs Review' }}
+              </span>
+              <span class="text-xs font-extrabold text-indigo-700">
+                {{ att.scorePct | number: '1.0-1' }}%
+              </span>
+              <button
+                type="button"
+                (click)="openGradingDrawer(att)"
+                class="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-500"
+              >
+                {{ gradingAttemptId() === att.id ? 'Reviewing...' : 'Review & Grade' }}
+              </button>
+            </div>
+          </div>
+
+          @if (gradingAttemptId() === att.id) {
+            <div class="mt-4 space-y-3 border-t border-slate-100 pt-4">
+              @for (ans of gradingAnswersDraft; track ans.questionId; let aIdx = $index) {
+                <div class="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs">
+                  <div class="flex flex-wrap items-center justify-between gap-2">
+                    <span class="font-bold text-slate-800">
+                      Q{{ aIdx + 1 }} ({{ ans.questionType }})
+                    </span>
+                    <div class="flex items-center gap-1.5">
+                      <span class="text-[11px] text-slate-500">Credit:</span>
+                      <button
+                        type="button"
+                        (click)="setAnswerCredit(ans, 0)"
+                        [class]="ans.pointsAwarded === 0 ? 'bg-rose-600 text-white' : 'bg-white text-slate-700 border border-slate-300'"
+                        class="rounded px-2 py-0.5 text-[11px] font-bold"
+                      >
+                        0%
+                      </button>
+                      <button
+                        type="button"
+                        (click)="setAnswerCredit(ans, 0.5)"
+                        [class]="ans.pointsAwarded === 0.5 ? 'bg-amber-500 text-white' : 'bg-white text-slate-700 border border-slate-300'"
+                        class="rounded px-2 py-0.5 text-[11px] font-bold"
+                      >
+                        50%
+                      </button>
+                      <button
+                        type="button"
+                        (click)="setAnswerCredit(ans, 1)"
+                        [class]="ans.pointsAwarded === 1 ? 'bg-emerald-600 text-white' : 'bg-white text-slate-700 border border-slate-300'"
+                        class="rounded px-2 py-0.5 text-[11px] font-bold"
+                      >
+                        100%
+                      </button>
+                    </div>
+                  </div>
+
+                  <p class="mt-1 font-medium text-slate-700">{{ ans.promptMarkdown }}</p>
+
+                  @if (ans.questionType === 'OPEN_ENDED') {
+                    <div class="mt-2 rounded border border-slate-200 bg-white p-2.5 text-slate-900">
+                      <span class="block text-[10px] font-bold uppercase text-slate-400">Student Answer</span>
+                      <p class="mt-0.5 whitespace-pre-wrap">{{ ans.openAnswerText || '(No text entered)' }}</p>
+                    </div>
+                  }
+                </div>
+              }
+
+              <div>
+                <label class="block text-xs font-semibold text-slate-700">Instructor Feedback</label>
+                <textarea
+                  rows="2"
+                  [(ngModel)]="gradingFeedbackDraft"
+                  placeholder="Provide personalized comments or rubric notes..."
+                  class="mt-1 w-full rounded-lg border border-slate-300 bg-white p-2.5 text-xs"
+                ></textarea>
+              </div>
+
+              <div class="flex items-center justify-between">
+                <span class="text-xs font-bold text-slate-800">
+                  Updated Total Score: <span class="text-indigo-600">{{ draftTotalScorePct }}%</span>
+                </span>
+                <div class="flex gap-2">
+                  <button
+                    type="button"
+                    (click)="gradingAttemptId.set(null)"
+                    class="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    [disabled]="savingGrade()"
+                    (click)="saveManualGrade(att.id)"
+                    class="rounded-lg bg-emerald-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
+                  >
+                    {{ savingGrade() ? 'Saving...' : 'Save Grade' }}
+                  </button>
+                </div>
+              </div>
+            </div>
+          }
+        </div>
+      } @empty {
+        <p class="rounded-xl border border-slate-200 bg-white py-8 text-center text-xs text-slate-400">
+          No student quiz submissions to review yet.
+        </p>
+      }
+    </div>
+  }
+</div>
+

@@ -4,6 +4,7 @@ import com.binaq.proto.analytics.v1.AnalyticsNotificationServiceGrpc;
 import com.binaq.proto.lms.v1.LmsCoreServiceGrpc;
 import com.binaq.proto.lxp.v1.LxpOverlayServiceGrpc;
 import com.binaq.proto.media.v1.MediaServiceGrpc;
+import com.binaq.proto.playground.v1.CodeRunnerServiceGrpc;
 import io.grpc.ManagedChannel;
 import io.grpc.ManagedChannelBuilder;
 import org.springframework.beans.factory.annotation.Value;
@@ -44,6 +45,20 @@ public class GrpcClientConfig {
         return ManagedChannelBuilder.forAddress(host, port)
                 .usePlaintext()
                 .build();
+    }
+
+    @Bean(destroyMethod = "shutdownNow")
+    public ManagedChannel codeRunnerChannel(
+            @Value("${CODE_RUNNER_GRPC_TARGET:localhost:50055}") String target) {
+        return ManagedChannelBuilder.forTarget(stripStaticPrefix(target))
+                .usePlaintext()
+                .build();
+    }
+
+    @Bean
+    public CodeRunnerServiceGrpc.CodeRunnerServiceBlockingStub codeRunnerStub(
+            ManagedChannel codeRunnerChannel) {
+        return CodeRunnerServiceGrpc.newBlockingStub(codeRunnerChannel);
     }
 
     @Bean

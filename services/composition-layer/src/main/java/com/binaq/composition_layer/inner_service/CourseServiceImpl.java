@@ -57,7 +57,9 @@ public class CourseServiceImpl implements CourseService {
                             c.getModuleCount(),
                             c.getLessonCount(),
                             c.getIsEnrolled(),
-                            c.getCompletionPercentage()
+                            c.getCompletionPercentage(),
+                            c.getAverageRating(),
+                            c.getReviewCount()
                     ))
                     .toList();
 
@@ -797,6 +799,214 @@ public class CourseServiceImpl implements CourseService {
             return ResponseEntity.ok(Map.of("success", resp.getSuccess()));
         }).subscribeOn(Schedulers.boundedElastic());
     }
+
+    @Override
+    public Mono<ResponseEntity<CourseReviewsSummaryDto>> listCourseReviews(Jwt jwt, String courseId) {
+        RequestContext ctx = buildContext(jwt);
+
+        return Mono.fromCallable(() -> {
+            var resp = lmsStub.listCourseReviews(ListCourseReviewsRequest.newBuilder()
+                    .setCtx(ctx)
+                    .setCourseId(courseId)
+                    .build());
+
+            List<CourseReviewDto> reviews = resp.getReviewsList().stream()
+                    .map(r -> new CourseReviewDto(
+                            r.getId(),
+                            r.getCourseId(),
+                            r.getUserId(),
+                            r.getReviewerName(),
+                            r.getRating(),
+                            r.getComment(),
+                            r.getUpdatedAt()
+                    ))
+                    .toList();
+
+            return ResponseEntity.ok(new CourseReviewsSummaryDto(
+                    resp.getAverageRating(),
+                    resp.getReviewCount(),
+                    reviews
+            ));
+        }).subscribeOn(Schedulers.boundedElastic());
+    }
+
+    @Override
+    public Mono<ResponseEntity<CourseReviewDto>> upsertCourseReview(
+            Jwt jwt,
+            String courseId,
+            UpsertCourseReviewPayload body) {
+        RequestContext ctx = buildContext(jwt);
+        String reviewerName = resolveJwtDisplayName(jwt);
+
+        return Mono.fromCallable(() -> {
+            try {
+                var item = lmsStub.upsertCourseReview(UpsertCourseReviewRequest.newBuilder()
+                        .setCtx(ctx)
+                        .setCourseId(courseId)
+                        .setReviewerName(reviewerName)
+                        .setRating(body.rating())
+                        .setComment(body.comment() != null ? body.comment() : "")
+                        .build());
+
+                return ResponseEntity.ok(new CourseReviewDto(
+                        item.getId(),
+                        item.getCourseId(),
+                        item.getUserId(),
+                        item.getReviewerName(),
+                        item.getRating(),
+                        item.getComment(),
+                        item.getUpdatedAt()
+                ));
+            } catch (io.grpc.StatusRuntimeException ex) {
+                if (ex.getStatus().getCode() == io.grpc.Status.Code.PERMISSION_DENIED) {
+                    throw new ResponseStatusException(HttpStatus.FORBIDDEN, ex.getStatus().getDescription());
+                }
+                if (ex.getStatus().getCode() == io.grpc.Status.Code.INVALID_ARGUMENT) {
+                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST, ex.getStatus().getDescription());
+                }
+                throw ex;
+            }
+        }).subscribeOn(Schedulers.boundedElastic());
+    }
+
+    @Override
+    public Mono<ResponseEntity<QuizAttemptDto>> submitQuizAttempt(
+            Jwt jwt,
+            String courseId,
+            String lessonId,
+            SubmitQuizAttemptPayload body) {
+        RequestContext ctx = buildContext(jwt);
+        String studentName = resolveJwtDisplayName(jwt);
+
+        return Mono.fromCallable(() -> {
+            var reqBuilder = SubmitQuizAttemptRequest.newBuilder()
+                    .setCtx(ctx)
+                    .setCourseId(courseId)
+                    .setLessonId(lessonId)
+                    .setStudentName(studentName)
+                    .setScorePct(body.scorePct())
+                    .setHasOpenEnded(body.hasOpenEnded());
+
+            if (body.answers() != null) {
+                for (QuizAnswerEntryDto a : body.answers()) {
+                    reqBuilder.addAnswers(toAnswerProto(a));
+                }
+            }
+
+            var item = lmsStub.submitQuizAttempt(reqBuilder.build());
+
+            publishLearningEvent("learning.progress", Map.of(
+                    "tenant_id", ctx.getTenantId(),
+                    "user_id", ctx.getUserId(),
+                    "course_id", courseId,
+                    "lesson_id", lessonId,
+                    "completed", true,
+                    "quiz_score", body.scorePct(),
+                    "watch_time_seconds", 0
+            ));
+
+            return ResponseEntity.ok(toAttemptDto(item));
+        }).subscribeOn(Schedulers.boundedElastic());
+    }
+
+    @Override
+    public Mono<ResponseEntity<List<QuizAttemptDto>>> listQuizAttempts(
+            Jwt jwt,
+            String courseId,
+            String lessonId,
+            boolean allStudents) {
+        RequestContext ctx = buildContext(jwt);
+
+        boolean canViewAll = allStudents && extractRealmRoles(jwt).stream().anyMatch(r ->
+                "INSTRUCTOR".equalsIgnoreCase(r)
+                        || "ADMIN".equalsIgnoreCase(r)
+                        || "ADMINISTRATION".equalsIgnoreCase(r));
+
+        return Mono.fromCallable(() -> {
+            var resp = lmsStub.listQuizAttempts(ListQuizAttemptsRequest.newBuilder()
+                    .setCtx(ctx)
+                    .setLessonId(lessonId)
+                    .setAllStudents(canViewAll)
+                    .build());
+
+            List<QuizAttemptDto> attempts = resp.getAttemptsList().stream()
+                    .map(this::toAttemptDto)
+                    .toList();
+
+            return ResponseEntity.ok(attempts);
+        }).subscribeOn(Schedulers.boundedElastic());
+    }
+
+    @Override
+    public Mono<ResponseEntity<QuizAttemptDto>> gradeQuizAttempt(
+            Jwt jwt,
+            String courseId,
+            String lessonId,
+            String attemptId,
+            GradeQuizAttemptPayload body) {
+        RequestContext ctx = buildContext(jwt);
+
+        return Mono.fromCallable(() -> {
+            var reqBuilder = GradeQuizAttemptRequest.newBuilder()
+                    .setCtx(ctx)
+                    .setAttemptId(attemptId)
+                    .setUpdatedScorePct(body.updatedScorePct())
+                    .setInstructorFeedback(body.instructorFeedback() != null ? body.instructorFeedback() : "");
+
+            if (body.gradedAnswers() != null) {
+                for (QuizAnswerEntryDto a : body.gradedAnswers()) {
+                    reqBuilder.addGradedAnswers(toAnswerProto(a));
+                }
+            }
+
+            var item = lmsStub.gradeQuizAttempt(reqBuilder.build());
+            return ResponseEntity.ok(toAttemptDto(item));
+        }).subscribeOn(Schedulers.boundedElastic());
+    }
+
+    private QuizAnswerEntry toAnswerProto(QuizAnswerEntryDto a) {
+        var builder = QuizAnswerEntry.newBuilder()
+                .setQuestionId(a.questionId() != null ? a.questionId() : "")
+                .setPromptMarkdown(a.promptMarkdown() != null ? a.promptMarkdown() : "")
+                .setQuestionType(a.questionType() != null ? a.questionType() : "SINGLE_CHOICE")
+                .setOpenAnswerText(a.openAnswerText() != null ? a.openAnswerText() : "")
+                .setIsCorrect(a.isCorrect())
+                .setPointsAwarded(a.pointsAwarded());
+
+        if (a.selectedOptionIds() != null) {
+            builder.addAllSelectedOptionIds(a.selectedOptionIds());
+        }
+        return builder.build();
+    }
+
+    private QuizAttemptDto toAttemptDto(QuizAttemptItem item) {
+        List<QuizAnswerEntryDto> answers = item.getAnswersList().stream()
+                .map(a -> new QuizAnswerEntryDto(
+                        a.getQuestionId(),
+                        a.getPromptMarkdown(),
+                        a.getQuestionType(),
+                        a.getSelectedOptionIdsList(),
+                        a.getOpenAnswerText(),
+                        a.getIsCorrect(),
+                        a.getPointsAwarded()
+                ))
+                .toList();
+
+        return new QuizAttemptDto(
+                item.getId(),
+                item.getCourseId(),
+                item.getLessonId(),
+                item.getUserId(),
+                item.getStudentName(),
+                item.getScorePct(),
+                item.getStatus(),
+                answers,
+                item.getInstructorFeedback(),
+                item.getSubmittedAt(),
+                item.getGradedAt()
+        );
+    }
+
 
     private OfficeHourSlotDto toSlotDto(OfficeHourSlotItem s) {
         return new OfficeHourSlotDto(

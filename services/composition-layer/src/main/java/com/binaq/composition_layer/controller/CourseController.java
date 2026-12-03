@@ -183,4 +183,33 @@ public class CourseController {
         return courseService.cancelOfficeHourAppointment(jwt, courseId, appointmentId);
     }
 
+    @GetMapping("/{courseId}/reviews")
+    public Mono<ResponseEntity<CourseReviewsSummaryDto>> listCourseReviews(@AuthenticationPrincipal Jwt jwt, @PathVariable String courseId) {
+        return courseService.listCourseReviews(jwt, courseId);
+    }
+
+    @PostMapping("/{courseId}/reviews")
+    public Mono<ResponseEntity<CourseReviewDto>> upsertCourseReview(@AuthenticationPrincipal Jwt jwt, @PathVariable String courseId,
+            @RequestBody UpsertCourseReviewPayload body) {
+        return courseService.upsertCourseReview(jwt, courseId, body);
+    }
+
+    @PostMapping("/{courseId}/lessons/{lessonId}/attempts")
+    public Mono<ResponseEntity<QuizAttemptDto>> submitQuizAttempt(@AuthenticationPrincipal Jwt jwt, @PathVariable String courseId,
+            @PathVariable String lessonId, @RequestBody SubmitQuizAttemptPayload body) {
+        return courseService.submitQuizAttempt(jwt, courseId, lessonId, body);
+    }
+
+    @GetMapping("/{courseId}/lessons/{lessonId}/attempts")
+    public Mono<ResponseEntity<List<QuizAttemptDto>>> listQuizAttempts(@AuthenticationPrincipal Jwt jwt, @PathVariable String courseId,
+            @PathVariable String lessonId, @RequestParam(defaultValue = "false") boolean allStudents) {
+        return courseService.listQuizAttempts(jwt, courseId, lessonId, allStudents);
+    }
+
+    @PutMapping("/{courseId}/lessons/{lessonId}/attempts/{attemptId}/grade")
+    @PreAuthorize("hasAnyRole('INSTRUCTOR', 'ADMIN', 'ADMINISTRATION')")
+    public Mono<ResponseEntity<QuizAttemptDto>> gradeQuizAttempt(@AuthenticationPrincipal Jwt jwt, @PathVariable String courseId,
+            @PathVariable String lessonId, @PathVariable String attemptId, @RequestBody GradeQuizAttemptPayload body) {
+        return courseService.gradeQuizAttempt(jwt, courseId, lessonId, attemptId, body);
+    }
 }

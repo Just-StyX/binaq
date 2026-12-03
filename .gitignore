@@ -36,3 +36,5 @@ gradle/
 build/
 .env.test
 .env
+
+digest.txt

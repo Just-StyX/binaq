@@ -3,9 +3,10 @@ import { HttpClient } from '@angular/common/http';
 import { Component, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
+import { FooterComponent } from '../footer-component/footer-component';
 
 @Component({
-  imports: [CommonModule, FormsModule, RouterLink],
+  imports: [CommonModule, FormsModule, RouterLink, FooterComponent],
   selector: 'binaq-contact-component',
   styleUrl: './contact-component.css',
   templateUrl: './contact-component.html',

@@ -13,6 +13,7 @@ import { CourseGradeBookModalComponent } from '../course-grade-book-modal-compon
 import { LessonDiscussionComponent } from '../lesson-discussion-component/lesson-discussion-component';
 import { ScheduleReminderModalComponent } from '../schedule-reminder-modal-component/schedule-reminder-modal-component';
 import { OfficeHoursModalComponent } from '../office-hours-modal-component/office-hours-modal-component';
+import { CourseReviewsComponent } from '../course-reviews-component/course-reviews-component';
 
 export interface LessonDto {
   id: string;
@@ -55,6 +56,7 @@ export interface CourseDetailDto {
     LessonDiscussionComponent,
     ScheduleReminderModalComponent,
     OfficeHoursModalComponent,
+    CourseReviewsComponent,
   ],
   selector: 'binaq-course-detail-component',
   styleUrl: './course-detail-component.css',
