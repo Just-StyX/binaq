@@ -10,5 +10,10 @@ public record CatalogCourseDto(
         boolean isEnrolled,
         double completionPercentage,
         double averageRating,
-        int reviewCount
+        int reviewCount,
+        String billingType,
+        String billingInterval,
+        long priceCents,
+        String currency,
+        String accessExpiresAt
 ) {}

@@ -1,4 +1,5 @@
 import { CommonModule } from '@angular/common';
+import { RichLessonRendererComponent } from '../rich-lesson-renderer-component/rich-lesson-renderer-component';
 import { HttpClient } from '@angular/common/http';
 import { Component, computed, effect, ElementRef, inject, OnDestroy, OnInit, signal, ViewChild } from '@angular/core';
 import { ActivatedRoute, RouterLink } from '@angular/router';
@@ -10,7 +11,7 @@ import { marked } from 'marked';
 import { InlineHlsPlayerComponent } from '../inline-hls-player-component/inline-hls-player-component';
 
 @Component({
-  imports: [CommonModule, RouterLink, InlineHlsPlayerComponent],
+  imports: [CommonModule, RouterLink, InlineHlsPlayerComponent, RichLessonRendererComponent],
   selector: 'binaq-blog-detail-component',
   styleUrl: './blog-detail-component.css',
   templateUrl: './blog-detail-component.html',

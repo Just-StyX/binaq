@@ -8,6 +8,10 @@ CREATE TABLE IF NOT EXISTS courses (
     status TEXT NOT NULL DEFAULT 'PUBLISHED',
     instructor_id UUID NOT NULL,
     is_published BOOLEAN NOT NULL DEFAULT FALSE,
+    billing_type VARCHAR(24) NOT NULL DEFAULT 'FREE',       -- 'FREE', 'ONE_TIME', 'SUBSCRIPTION'
+    billing_interval VARCHAR(24) NOT NULL DEFAULT '',       -- '', 'MONTHLY', 'QUARTERLY', 'SEMI_ANNUAL', 'YEARLY'
+    price_cents BIGINT NOT NULL DEFAULT 0,
+    currency VARCHAR(10) NOT NULL DEFAULT 'USD',
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -39,9 +43,13 @@ CREATE TABLE IF NOT EXISTS enrollments (
     tenant_id UUID NOT NULL,
     user_id UUID NOT NULL,
     course_id UUID NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
+    student_name VARCHAR(255) NOT NULL DEFAULT '',
+    student_email VARCHAR(320) NOT NULL DEFAULT '',
     status VARCHAR(32) NOT NULL DEFAULT 'ACTIVE',
     completion_pct NUMERIC(5,2) NOT NULL DEFAULT 0.00,
     due_date TIMESTAMPTZ,
+    access_expires_at TIMESTAMPTZ,
+    external_subscription_id VARCHAR(255) NOT NULL DEFAULT '',
     enrolled_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     completed_at TIMESTAMPTZ,
     UNIQUE(tenant_id, user_id, course_id)
@@ -81,6 +89,8 @@ CREATE TABLE IF NOT EXISTS office_hour_slots (
     starts_at TIMESTAMPTZ NOT NULL,
     ends_at TIMESTAMPTZ NOT NULL,
     notes TEXT NOT NULL DEFAULT '',
+    hourly_rate_cents BIGINT NOT NULL DEFAULT 0,
+    currency VARCHAR(10) NOT NULL DEFAULT 'USD',
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     CONSTRAINT chk_slot_time_order CHECK (ends_at > starts_at)
 );
@@ -108,6 +118,34 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_active_appointment_per_slot
 
 CREATE INDEX IF NOT EXISTS idx_office_hour_appointments_student
     ON office_hour_appointments(tenant_id, student_id, booked_at DESC);
+
+CREATE TABLE IF NOT EXISTS payment_orders (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    tenant_id UUID NOT NULL,
+    user_id UUID NOT NULL,
+    student_name VARCHAR(255) NOT NULL DEFAULT '',
+    student_email VARCHAR(320) NOT NULL DEFAULT '',
+    item_type VARCHAR(32) NOT NULL,               -- 'COURSE_ONE_TIME', 'COURSE_SUBSCRIPTION', 'OFFICE_HOUR_SLOT'
+    course_id UUID REFERENCES courses(id) ON DELETE CASCADE,
+    slot_id UUID REFERENCES office_hour_slots(id) ON DELETE CASCADE,
+    billing_interval VARCHAR(24) NOT NULL DEFAULT '',
+    amount_cents BIGINT NOT NULL,
+    currency VARCHAR(10) NOT NULL DEFAULT 'USD',
+    provider VARCHAR(32) NOT NULL,                -- 'STRIPE', 'PAYPAL', 'GOOGLE_PAY', 'APPLE_PAY'
+    provider_session_id VARCHAR(255) NOT NULL DEFAULT '',
+    provider_subscription_id VARCHAR(255) NOT NULL DEFAULT '',
+    status VARCHAR(32) NOT NULL DEFAULT 'PENDING', -- 'PENDING', 'PAID', 'FAILED', 'REFUNDED'
+    agenda TEXT NOT NULL DEFAULT '',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    paid_at TIMESTAMPTZ
+);
+
+CREATE INDEX IF NOT EXISTS idx_payment_orders_user
+    ON payment_orders(tenant_id, user_id, status, created_at DESC);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_payment_orders_provider_session
+    ON payment_orders(provider, provider_session_id)
+    WHERE provider_session_id <> '';
 
 CREATE TABLE IF NOT EXISTS blog_posts (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
@@ -170,5 +208,3 @@ CREATE TABLE IF NOT EXISTS quiz_attempts (
 
 CREATE INDEX IF NOT EXISTS idx_quiz_attempts_lesson_user
     ON quiz_attempts(tenant_id, lesson_id, user_id, submitted_at DESC);
-
-

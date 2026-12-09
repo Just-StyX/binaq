@@ -1,77 +1,134 @@
 <div class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs">
-      <div class="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-xl">
-        <div class="mb-4 flex items-center justify-between border-b border-slate-100 pb-3">
-          <div>
-            <h2 class="text-lg font-bold text-slate-900">Create LMS Course</h2>
-            <p class="text-xs text-slate-500">Publishes to LMS Core and indexes into LXP feed.</p>
-          </div>
+  <div class="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-xl">
+    <div class="mb-4 flex items-center justify-between border-b border-slate-100 pb-3">
+      <div>
+        <h2 class="text-lg font-bold text-slate-900">Create LMS Course</h2>
+        <p class="text-xs text-slate-500">You are automatically enrolled as the course creator.</p>
+      </div>
+      <button
+        type="button"
+        (click)="close.emit()"
+        class="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+      >
+        &#10005;
+      </button>
+    </div>
+
+    <form (ngSubmit)="submit()" class="space-y-4">
+      <div>
+        <label class="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-600">
+          Course Title *
+        </label>
+        <input
+          type="text"
+          name="title"
+          [(ngModel)]="title"
+          required
+          placeholder="e.g. Cloud-Native Distributed Systems"
+          class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+        />
+      </div>
+
+      <div>
+        <label class="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-600">
+          Description
+        </label>
+        <textarea
+          name="description"
+          [(ngModel)]="description"
+          rows="3"
+          placeholder="Syllabus overview and learning objectives..."
+          class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+        ></textarea>
+      </div>
+
+      <!-- Pricing & Subscription Plan -->
+      <div class="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5">
+        <label class="block text-xs font-bold uppercase tracking-wide text-slate-700">
+          Enrollment Pricing Model
+        </label>
+
+        <div class="grid grid-cols-3 gap-1.5 rounded-lg border border-slate-200 bg-white p-1 text-xs font-bold">
           <button
             type="button"
-            (click)="close.emit()"
-            class="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+            (click)="billingType = 'FREE'; priceDollars = 0"
+            [class]="billingType === 'FREE' ? 'bg-emerald-600 text-white' : 'text-slate-600 hover:bg-slate-50'"
+            class="rounded-md py-1.5 transition"
           >
-            &#10005;
+            Free
+          </button>
+          <button
+            type="button"
+            (click)="billingType = 'ONE_TIME'"
+            [class]="billingType === 'ONE_TIME' ? 'bg-indigo-600 text-white' : 'text-slate-600 hover:bg-slate-50'"
+            class="rounded-md py-1.5 transition"
+          >
+            One-Time
+          </button>
+          <button
+            type="button"
+            (click)="billingType = 'SUBSCRIPTION'"
+            [class]="billingType === 'SUBSCRIPTION' ? 'bg-indigo-600 text-white' : 'text-slate-600 hover:bg-slate-50'"
+            class="rounded-md py-1.5 transition"
+          >
+            Subscription
           </button>
         </div>
 
-        <form (ngSubmit)="submit()" class="space-y-4">
-          <div>
-            <label class="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-600">
-              Course Title *
-            </label>
-            <input
-              type="text"
-              name="title"
-              [(ngModel)]="title"
-              required
-              placeholder="e.g. Cloud-Native Distributed Systems"
-              class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
-            />
+        @if (billingType !== 'FREE') {
+          <div class="grid grid-cols-2 gap-2.5">
+            <div>
+              <label class="block text-[11px] font-semibold text-slate-700">Price (USD)</label>
+              <input
+                type="number"
+                name="priceDollars"
+                [(ngModel)]="priceDollars"
+                min="1"
+                step="0.01"
+                required
+                class="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-semibold"
+              />
+            </div>
+
+            @if (billingType === 'SUBSCRIPTION') {
+              <div>
+                <label class="block text-[11px] font-semibold text-slate-700">Billing Cycle</label>
+                <select
+                  name="billingInterval"
+                  [(ngModel)]="billingInterval"
+                  class="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold"
+                >
+                  <option value="MONTHLY">Monthly (30 days)</option>
+                  <option value="QUARTERLY">Quarterly (3 mos)</option>
+                  <option value="SEMI_ANNUAL">6 Months</option>
+                  <option value="YEARLY">Yearly (365 days)</option>
+                </select>
+              </div>
+            }
           </div>
-
-          <div>
-            <label class="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-600">
-              Description
-            </label>
-            <textarea
-              name="description"
-              [(ngModel)]="description"
-              rows="3"
-              placeholder="Syllabus overview and learning objectives..."
-              class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
-            ></textarea>
-          </div>
-
-          <label class="flex cursor-pointer items-center gap-2 text-xs font-medium text-slate-700">
-            <input
-              type="checkbox"
-              name="autoEnroll"
-              [(ngModel)]="autoEnrollCreator"
-              class="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
-            />
-            Enroll me in this course immediately
-          </label>
-
-          @if (errorMessage()) {
-            <p class="rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-700">{{ errorMessage() }}</p>
-          }
-
-          <div class="flex justify-end gap-3 pt-2">
-            <button
-              type="button"
-              (click)="close.emit()"
-              class="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              [disabled]="saving() || !title.trim()"
-              class="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
-            >
-              {{ saving() ? 'Publishing...' : 'Publish Course' }}
-            </button>
-          </div>
-        </form>
+        }
       </div>
-    </div>
+
+      @if (errorMessage()) {
+        <p class="rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-700">{{ errorMessage() }}</p>
+      }
+
+      <div class="flex justify-end gap-3 pt-2">
+        <button
+          type="button"
+          (click)="close.emit()"
+          class="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+        >
+          Cancel
+        </button>
+        <button
+          type="submit"
+          [disabled]="saving() || !title.trim() || (billingType !== 'FREE' && priceDollars <= 0)"
+          class="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
+        >
+          {{ saving() ? 'Publishing...' : 'Publish Course' }}
+        </button>
+      </div>
+    </form>
+  </div>
+</div>

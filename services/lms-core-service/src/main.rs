@@ -26,7 +26,7 @@ use binaq::lms::v1::{
 };
 
 use crate::binaq::lms::v1::{
-    AddLessonRequest, AddLessonResponse, AttachmentItem, BlogPostItem, BookOfficeHourSlotRequest, CancelOfficeHourAppointmentRequest, CatalogCourseSummary, CourseGradebookResponse, CoursePerformanceItem, CourseReviewItem, CreateBlogPostRequest, CreateCourseRequest, CreateCourseResponse, CreateLessonCommentRequest, CreateOfficeHourSlotRequest, DeleteEntityRequest, EnrollUserRequest, EnrollUserResponse, GetBlogPostBySlugRequest, GetCourseGradebookRequest, GetLearnerPerformanceRequest, GradeQuizAttemptRequest, LearnerPerformanceResponse, Lesson, LessonCommentItem, LessonGradeItem, ListBlogPostsRequest, ListBlogPostsResponse, ListCourseReviewsRequest, ListCourseReviewsResponse, ListLessonCommentsRequest, ListLessonCommentsResponse, ListOfficeHourSlotsRequest, ListOfficeHourSlotsResponse, ListPublishedCoursesRequest, ListPublishedCoursesResponse, ListQuizAttemptsRequest, ListQuizAttemptsResponse, Module, MutateResponse, OfficeHourAppointmentItem, OfficeHourSlotItem, QuizAnswerEntry, QuizAttemptItem, QuizOption, QuizQuestion, StudentGradebookRow, SubmitQuizAttemptRequest, ToggleCommentResolvedRequest, UpdateBlogPostRequest, UpdateCourseRequest, UpdateLessonRequest, UpdateModuleRequest, UpsertCourseReviewRequest,
+    AddLessonRequest, AddLessonResponse, AttachmentItem, BlogPostItem, BookOfficeHourSlotRequest, CancelOfficeHourAppointmentRequest, CatalogCourseSummary, CheckoutOrderItem, ConfirmPaymentOrderRequest, ConfirmPaymentResponse, CourseGradebookResponse, CoursePerformanceItem, CourseReviewItem, CreateBlogPostRequest, CreateCheckoutOrderRequest, CreateCourseRequest, CreateCourseResponse, CreateLessonCommentRequest, CreateOfficeHourSlotRequest, DeleteEntityRequest, EnrollUserRequest, EnrollUserResponse, GetBlogPostBySlugRequest, GetCourseGradebookRequest, GetLearnerPerformanceRequest, GradeQuizAttemptRequest, LearnerPerformanceResponse, Lesson, LessonCommentItem, LessonGradeItem, ListBlogPostsRequest, ListBlogPostsResponse, ListCourseReviewsRequest, ListCourseReviewsResponse, ListLessonCommentsRequest, ListLessonCommentsResponse, ListOfficeHourSlotsRequest, ListOfficeHourSlotsResponse, ListPublishedCoursesRequest, ListPublishedCoursesResponse, ListQuizAttemptsRequest, ListQuizAttemptsResponse, Module, MutateResponse, OfficeHourAppointmentItem, OfficeHourSlotItem, QuizAnswerEntry, QuizAttemptItem, QuizOption, QuizQuestion, RenewSubscriptionRequest, StudentGradebookRow, SubmitQuizAttemptRequest, ToggleCommentResolvedRequest, UpdateBlogPostRequest, UpdateCourseRequest, UpdateLessonRequest, UpdateModuleRequest, UpsertCourseReviewRequest,
 };
 
 #[derive(FromRow)]
@@ -35,6 +35,27 @@ struct EnrollmentRow {
     course_title: String,
     status: String,
     pct: f64,
+}
+
+#[derive(sqlx::FromRow)]
+struct OfficeHourSlotQueryRow {
+    slot_id: Uuid,
+    instructor_id: Uuid,
+    instructor_name: String,
+    starts_at: String,
+    ends_at: String,
+    notes: String,
+    hourly_rate_cents: i64,
+    currency: String,
+    duration_mins: f64,
+    appt_id: Option<Uuid>,
+    student_id: Option<Uuid>,
+    student_name: Option<String>,
+    student_email: Option<String>,
+    agenda: Option<String>,
+    room_id: Option<String>,
+    appt_status: Option<String>,
+    booked_at: Option<String>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -54,6 +75,25 @@ struct QuizQuestionJson {
     media_id: String,
     options: Vec<QuizOptionJson>,
     expected_answer: String,
+}
+
+#[derive(sqlx::FromRow)]
+struct CatalogCourseQueryRow {
+    id: Uuid,
+    title: String,
+    description: Option<String>,
+    instructor_id: Uuid,
+    billing_type: String,
+    billing_interval: String,
+    price_cents: i64,
+    currency: String,
+    module_count: i64,
+    lesson_count: i64,
+    is_enrolled: bool,
+    completion_pct: f64,
+    access_expires_at: String,
+    average_rating: f64,
+    review_count: i64,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -110,57 +150,57 @@ impl LmsCoreService for LmsServiceImpl {
         let user_id = Uuid::parse_str(&ctx.user_id)
             .map_err(|_| Status::invalid_argument("Invalid user_id"))?;
 
-             let rows: Vec<(Uuid, String, Option<String>, Uuid, i64, i64, bool, f64, f64, i64)> = sqlx::query_as(
-         r#"
-         SELECT
-             c.id,
-             c.title,
-             c.description,
-             c.instructor_id,
-             COUNT(DISTINCT m.id) AS module_count,
-             COUNT(DISTINCT l.id) AS lesson_count,
-             (e.id IS NOT NULL) AS is_enrolled,
-             COALESCE(e.completion_pct::float8, 0.0) AS completion_percentage,
-             COALESCE(ROUND(AVG(r.rating)::numeric, 1)::float8, 0.0) AS average_rating,
-             COUNT(DISTINCT r.id) AS review_count
-         FROM courses c
-         LEFT JOIN modules m ON m.course_id = c.id
-         LEFT JOIN lessons l ON l.module_id = m.id
-         LEFT JOIN enrollments e
-             ON e.course_id = c.id AND e.user_id = $2 AND e.tenant_id = $1
-         LEFT JOIN course_reviews r
-             ON r.course_id = c.id AND r.tenant_id = $1
-         WHERE c.tenant_id = $1 AND c.is_published = TRUE
-         GROUP BY c.id, c.title, c.description, c.instructor_id, c.created_at, e.id, e.completion_pct
-         ORDER BY c.created_at DESC
-         "#,
-     )
-     .bind(tenant_id)
-     .bind(user_id)
-     .fetch_all(&self.db)
-     .await
-     .map_err(|e| Status::internal(e.to_string()))?;
+        let rows = sqlx::query_as::<_, CatalogCourseQueryRow>(
+            r#"
+            SELECT
+                c.id,
+                c.title,
+                c.description,
+                c.instructor_id,
+                c.billing_type,
+                c.billing_interval,
+                c.price_cents,
+                c.currency,
+                (SELECT COUNT(*) FROM modules m WHERE m.course_id = c.id) AS module_count,
+                (SELECT COUNT(*) FROM lessons l JOIN modules m ON l.module_id = m.id WHERE m.course_id = c.id) AS lesson_count,
+                (e.id IS NOT NULL AND e.status = 'ACTIVE' AND (e.access_expires_at IS NULL OR e.access_expires_at > NOW())) AS is_enrolled,
+                COALESCE(e.completion_pct::float8, 0.0) AS completion_pct,
+                COALESCE(to_char(e.access_expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'), '') AS access_expires_at,
+                COALESCE((SELECT ROUND(AVG(r.rating)::numeric, 1)::float8 FROM course_reviews r WHERE r.course_id = c.id AND r.tenant_id = c.tenant_id), 0.0) AS average_rating,
+                (SELECT COUNT(*) FROM course_reviews r WHERE r.course_id = c.id AND r.tenant_id = c.tenant_id) AS review_count
+            FROM courses c
+            LEFT JOIN enrollments e
+                ON e.course_id = c.id AND e.user_id = $2 AND e.tenant_id = c.tenant_id
+            WHERE c.tenant_id = $1 AND c.is_published = TRUE
+            ORDER BY c.created_at DESC
+            "#,
+        )
+        .bind(tenant_id)
+        .bind(user_id)
+        .fetch_all(&self.db)
+        .await
+        .map_err(|e| Status::internal(e.to_string()))?;
 
-     let courses = rows
-         .into_iter()
-         .map(
-
-             |(id, title, description, instructor_id, mod_cnt, les_cnt, is_enrolled, pct, avg_rating, rev_cnt)| {
-                 CatalogCourseSummary {
-                     id: id.to_string(),
-                     title,
-                     description: description.unwrap_or_default(),
-                     instructor_id: instructor_id.to_string(),
-                     module_count: mod_cnt as i32,
-                     lesson_count: les_cnt as i32,
-                     is_enrolled,
-                     completion_percentage: pct,
-                     average_rating: avg_rating,
-                     review_count: rev_cnt as i32,
-                 }
-             },
-         )
-         .collect();
+        let courses = rows
+            .into_iter()
+            .map(|r| CatalogCourseSummary {
+                id: r.id.to_string(),
+                title: r.title,
+                description: r.description.unwrap_or_default(),
+                instructor_id: r.instructor_id.to_string(),
+                module_count: r.module_count as i32,
+                lesson_count: r.lesson_count as i32,
+                is_enrolled: r.is_enrolled,
+                completion_percentage: r.completion_pct,
+                average_rating: r.average_rating,
+                review_count: r.review_count as i32,
+                billing_type: r.billing_type,
+                billing_interval: r.billing_interval,
+                price_cents: r.price_cents,
+                currency: r.currency,
+                access_expires_at: r.access_expires_at,
+            })
+            .collect();
 
         Ok(Response::new(ListPublishedCoursesResponse { courses }))
     }
@@ -183,12 +223,47 @@ impl LmsCoreService for LmsServiceImpl {
         let course_id = Uuid::parse_str(&req.course_id)
             .map_err(|_| Status::invalid_argument("Invalid course_id"))?;
 
+        let course_meta: Option<(Uuid, String, i64)> = sqlx::query_as(
+            "SELECT instructor_id, billing_type, price_cents FROM courses WHERE id = $1 AND tenant_id = $2",
+        )
+        .bind(course_id)
+        .bind(tenant_id)
+        .fetch_optional(&self.db)
+        .await
+        .map_err(|e| Status::internal(e.to_string()))?;
+
+        let (instructor_id, billing_type, price_cents) =
+            course_meta.ok_or_else(|| Status::not_found("Course not found"))?;
+
+        let is_creator = instructor_id == user_id;
+        let is_free = billing_type == "FREE" || price_cents <= 0;
+
+        if !is_creator && !is_free {
+            let has_paid_order: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM payment_orders WHERE tenant_id = $1 AND user_id = $2 AND course_id = $3 AND status = 'PAID')",
+            )
+            .bind(tenant_id)
+            .bind(user_id)
+            .bind(course_id)
+            .fetch_one(&self.db)
+            .await
+            .map_err(|e| Status::internal(e.to_string()))?;
+
+            if !has_paid_order {
+                return Err(Status::permission_denied(
+                    "Payment required before enrolling in this course",
+                ));
+            }
+        }
+
         let enrollment_id: Uuid = sqlx::query_scalar(
             r#"
-            INSERT INTO enrollments (id, tenant_id, user_id, course_id, status, completion_pct)
-            VALUES ($1, $2, $3, $4, 'ACTIVE', 0.00)
+            INSERT INTO enrollments (id, tenant_id, user_id, course_id, student_name, student_email, status, completion_pct)
+            VALUES ($1, $2, $3, $4, $5, $6, 'ACTIVE', 0.00)
             ON CONFLICT (tenant_id, user_id, course_id)
-            DO UPDATE SET status = enrollments.status
+            DO UPDATE SET
+                student_name = COALESCE(NULLIF(EXCLUDED.student_name, ''), enrollments.student_name),
+                student_email = COALESCE(NULLIF(EXCLUDED.student_email, ''), enrollments.student_email)
             RETURNING id
             "#,
         )
@@ -196,6 +271,8 @@ impl LmsCoreService for LmsServiceImpl {
         .bind(tenant_id)
         .bind(user_id)
         .bind(course_id)
+        .bind(req.student_name.trim())
+        .bind(req.student_email.trim())
         .fetch_one(&self.db)
         .await
         .map_err(|e| Status::internal(e.to_string()))?;
@@ -229,10 +306,12 @@ impl LmsCoreService for LmsServiceImpl {
         // Auto-enroll learner if they mark a lesson complete from the catalog
         let enrollment_id: Uuid = sqlx::query_scalar(
             r#"
-            INSERT INTO enrollments (id, tenant_id, user_id, course_id, status, completion_pct)
-            VALUES ($1, $2, $3, $4, 'ACTIVE', 0.00)
+            INSERT INTO enrollments (id, tenant_id, user_id, course_id, student_name, student_email, status, completion_pct)
+            VALUES ($1, $2, $3, $4, $5, $6, 'ACTIVE', 0.00)
             ON CONFLICT (tenant_id, user_id, course_id)
-            DO UPDATE SET status = enrollments.status
+            DO UPDATE SET
+                student_name = COALESCE(NULLIF(EXCLUDED.student_name, ''), enrollments.student_name),
+                student_email = COALESCE(NULLIF(EXCLUDED.student_email, ''), enrollments.student_email)
             RETURNING id
             "#,
         )
@@ -240,6 +319,8 @@ impl LmsCoreService for LmsServiceImpl {
         .bind(tenant_id)
         .bind(user_id)
         .bind(course_id)
+        .bind(req.student_name.trim())
+        .bind(req.student_email.trim())
         .fetch_one(&self.db)
         .await
         .map_err(|e| Status::internal(e.to_string()))?;
@@ -390,10 +471,36 @@ impl LmsCoreService for LmsServiceImpl {
             Some(req.description.trim().to_string())
         };
 
+        let price_cents = req.price_cents.max(0);
+        let billing_type = if price_cents == 0 {
+            "FREE".to_string()
+        } else if req.billing_type.trim().eq_ignore_ascii_case("SUBSCRIPTION") {
+            "SUBSCRIPTION".to_string()
+        } else {
+            "ONE_TIME".to_string()
+        };
+        let billing_interval = if billing_type == "SUBSCRIPTION" {
+            if req.billing_interval.trim().is_empty() {
+                "MONTHLY".to_string()
+            } else {
+                req.billing_interval.trim().to_uppercase()
+            }
+        } else {
+            String::new()
+        };
+        let currency = if req.currency.trim().is_empty() {
+            "USD".to_string()
+        } else {
+            req.currency.trim().to_uppercase()
+        };
+
         sqlx::query(
             r#"
-            INSERT INTO courses (id, tenant_id, title, description, status, instructor_id, is_published)
-            VALUES ($1, $2, $3, $4, 'PUBLISHED', $5, TRUE)
+            INSERT INTO courses (
+                id, tenant_id, title, description, status, instructor_id, is_published,
+                billing_type, billing_interval, price_cents, currency
+            )
+            VALUES ($1, $2, $3, $4, 'PUBLISHED', $5, TRUE, $6, $7, $8, $9)
             "#,
         )
         .bind(course_id)
@@ -401,25 +508,34 @@ impl LmsCoreService for LmsServiceImpl {
         .bind(req.title.trim())
         .bind(&summary)
         .bind(user_id)
+        .bind(&billing_type)
+        .bind(&billing_interval)
+        .bind(price_cents)
+        .bind(&currency)
         .execute(&self.db)
         .await
         .map_err(|e| Status::internal(e.to_string()))?;
 
-        if req.auto_enroll_creator {
-            let _ = sqlx::query(
-                r#"
-                INSERT INTO enrollments (id, tenant_id, user_id, course_id, status, completion_pct)
-                VALUES ($1, $2, $3, $4, 'ACTIVE', 0.00)
-                ON CONFLICT (tenant_id, user_id, course_id) DO NOTHING
-                "#,
+        // Creator is ALWAYS auto-enrolled in their own course (free or paid, lifetime access)
+        sqlx::query(
+            r#"
+            INSERT INTO enrollments (
+                id, tenant_id, user_id, course_id, student_name, student_email,
+                status, completion_pct, access_expires_at
             )
-            .bind(Uuid::new_v4())
-            .bind(tenant_id)
-            .bind(user_id)
-            .bind(course_id)
-            .execute(&self.db)
-            .await;
-        }
+            VALUES ($1, $2, $3, $4, $5, $6, 'ACTIVE', 0.00, NULL)
+            ON CONFLICT (tenant_id, user_id, course_id) DO NOTHING
+            "#,
+        )
+        .bind(Uuid::new_v4())
+        .bind(tenant_id)
+        .bind(user_id)
+        .bind(course_id)
+        .bind(req.creator_name.trim())
+        .bind(req.creator_email.trim())
+        .execute(&self.db)
+        .await
+        .map_err(|e| Status::internal(e.to_string()))?;
 
         let payload = serde_json::to_vec(&CoursePublishedPayload {
             tenant_id,
@@ -614,17 +730,68 @@ impl LmsCoreService for LmsServiceImpl {
         let course_id = Uuid::parse_str(&req.course_id)
             .map_err(|_| Status::invalid_argument("Invalid course_id"))?;
 
-        let course_row: Option<(String, Option<String>, Uuid)> = sqlx::query_as(
-            "SELECT title, description, instructor_id FROM courses WHERE id = $1 AND tenant_id = $2",
+        let course_row: Option<(String, Option<String>, Uuid, String, String, i64, String)> =
+            sqlx::query_as(
+                "SELECT title, description, instructor_id, billing_type, billing_interval, price_cents, currency FROM courses WHERE id = $1 AND tenant_id = $2",
+            )
+            .bind(course_id)
+            .bind(tenant_id)
+            .fetch_optional(&self.db)
+            .await
+            .map_err(|e| Status::internal(e.to_string()))?;
+
+        let (
+            title,
+            description,
+            instructor_id,
+            billing_type,
+            billing_interval,
+            price_cents,
+            currency,
+        ) = course_row.ok_or_else(|| Status::not_found("Course not found"))?;
+
+        // Mark expired subscription enrollments automatically if past access_expires_at
+        let _ = sqlx::query(
+            r#"
+            UPDATE enrollments
+            SET status = 'EXPIRED'
+            WHERE tenant_id = $1 AND course_id = $2 AND user_id = $3
+              AND status = 'ACTIVE'
+              AND access_expires_at IS NOT NULL
+              AND access_expires_at < NOW()
+            "#,
         )
-        .bind(course_id)
         .bind(tenant_id)
+        .bind(course_id)
+        .bind(user_id)
+        .execute(&self.db)
+        .await;
+
+        let enrollment_access: Option<(bool, String)> = sqlx::query_as(
+            r#"
+            SELECT
+                (status = 'ACTIVE' AND (access_expires_at IS NULL OR access_expires_at > NOW())),
+                COALESCE(to_char(access_expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'), '')
+            FROM enrollments
+            WHERE tenant_id = $1 AND course_id = $2 AND user_id = $3
+            "#,
+        )
+        .bind(tenant_id)
+        .bind(course_id)
+        .bind(user_id)
         .fetch_optional(&self.db)
         .await
         .map_err(|e| Status::internal(e.to_string()))?;
 
-        let (title, description, instructor_id) =
-            course_row.ok_or_else(|| Status::not_found("Course not found"))?;
+        let is_creator = instructor_id == user_id;
+        let is_free = billing_type == "FREE" || price_cents <= 0;
+        let (has_active_access, access_expires_at) = if is_creator {
+            (true, String::new())
+        } else if let Some((active, exp)) = enrollment_access {
+            (active, exp)
+        } else {
+            (is_free, String::new())
+        };
 
         let module_rows: Vec<(Uuid, String, i32)> = sqlx::query_as(
             "SELECT id, title, order_index FROM modules WHERE course_id = $1 ORDER BY order_index ASC",
@@ -755,6 +922,12 @@ impl LmsCoreService for LmsServiceImpl {
             description: description.unwrap_or_default(),
             instructor_id: instructor_id.to_string(),
             modules,
+            billing_type,
+            billing_interval,
+            price_cents,
+            currency,
+            has_active_access,
+            access_expires_at,
         }))
     }
 
@@ -765,17 +938,77 @@ impl LmsCoreService for LmsServiceImpl {
     ) -> Result<Response<MutateResponse>, Status> {
         crate::telemetry::attach_parent_trace(request.metadata());
         let req = request.into_inner();
+        let ctx = req
+            .ctx
+            .ok_or_else(|| Status::invalid_argument("Missing RequestContext"))?;
+
+        let tenant_id = Uuid::parse_str(&ctx.tenant_id)
+            .map_err(|_| Status::invalid_argument("Invalid tenant_id"))?;
         let course_id = Uuid::parse_str(&req.course_id)
             .map_err(|_| Status::invalid_argument("Invalid course_id"))?;
-        sqlx::query(
-            "UPDATE courses SET title = $1, description = $2, updated_at = NOW() WHERE id = $3",
+
+        if req.title.trim().is_empty() {
+            return Err(Status::invalid_argument("Course title is required"));
+        }
+
+        let summary = if req.description.trim().is_empty() {
+            None
+        } else {
+            Some(req.description.trim().to_string())
+        };
+
+        let price_cents = req.price_cents.max(0);
+        let billing_type = if price_cents == 0 {
+            "FREE".to_string()
+        } else if req.billing_type.trim().eq_ignore_ascii_case("SUBSCRIPTION") {
+            "SUBSCRIPTION".to_string()
+        } else {
+            "ONE_TIME".to_string()
+        };
+        let billing_interval = if billing_type == "SUBSCRIPTION" {
+            if req.billing_interval.trim().is_empty() {
+                "MONTHLY".to_string()
+            } else {
+                req.billing_interval.trim().to_uppercase()
+            }
+        } else {
+            String::new()
+        };
+        let currency = if req.currency.trim().is_empty() {
+            "USD".to_string()
+        } else {
+            req.currency.trim().to_uppercase()
+        };
+
+        let res = sqlx::query(
+            r#"
+            UPDATE courses
+            SET title = $1,
+                description = $2,
+                billing_type = $3,
+                billing_interval = $4,
+                price_cents = $5,
+                currency = $6,
+                updated_at = NOW()
+            WHERE id = $7 AND tenant_id = $8
+            "#,
         )
         .bind(req.title.trim())
-        .bind(req.description.trim())
+        .bind(summary)
+        .bind(&billing_type)
+        .bind(&billing_interval)
+        .bind(price_cents)
+        .bind(&currency)
         .bind(course_id)
+        .bind(tenant_id)
         .execute(&self.db)
         .await
         .map_err(|e| Status::internal(e.to_string()))?;
+
+        if res.rows_affected() == 0 {
+            return Err(Status::not_found("Course not found"));
+        }
+
         Ok(Response::new(MutateResponse { success: true }))
     }
 
@@ -974,7 +1207,6 @@ impl LmsCoreService for LmsServiceImpl {
         .map_err(|e| Status::internal(e.to_string()))?
         .ok_or_else(|| Status::not_found("Course not found"))?;
 
-        // Fetch ordered lessons in this course
         let lessons = sqlx::query_as::<_, (Uuid, String, String)>(
             r#"
             SELECT l.id, l.title, l.content_type
@@ -991,12 +1223,13 @@ impl LmsCoreService for LmsServiceImpl {
 
         let total_lessons = lessons.len() as i32;
 
-        // Fetch all enrollments for this course
-        let enrollments = sqlx::query_as::<_, (Uuid, Uuid, String, f64, String, Option<String>)>(
+        let enrollments = sqlx::query_as::<_, (Uuid, Uuid, String, String, String, f64, String, Option<String>)>(
             r#"
             SELECT
                 id,
                 user_id,
+                student_name,
+                student_email,
                 status,
                 completion_pct::float8,
                 to_char(enrolled_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
@@ -1012,11 +1245,61 @@ impl LmsCoreService for LmsServiceImpl {
         .await
         .map_err(|e| Status::internal(e.to_string()))?;
 
+        let attempt_rows = sqlx::query_as::<_, (Uuid, Uuid, Uuid, String, f64, String, String, String, Option<String>)>(
+            r#"
+            SELECT
+                id,
+                lesson_id,
+                user_id,
+                student_name,
+                score_pct::float8,
+                status,
+                instructor_feedback,
+                to_char(submitted_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+                to_char(graded_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
+            FROM quiz_attempts
+            WHERE course_id = $1 AND tenant_id = $2
+            ORDER BY submitted_at ASC
+            "#,
+        )
+        .bind(course_id)
+        .bind(tenant_id)
+        .fetch_all(&self.db)
+        .await
+        .map_err(|e| Status::internal(e.to_string()))?;
+
+        let mut attempts_by_student_lesson: std::collections::HashMap<(Uuid, Uuid), Vec<QuizAttemptItem>> =
+            std::collections::HashMap::new();
+        let mut fallback_names: std::collections::HashMap<Uuid, String> =
+            std::collections::HashMap::new();
+
+        for (aid, lid, uid, sname, score, st, feedback, sub_at, grad_at) in attempt_rows {
+            if !sname.trim().is_empty() {
+                fallback_names.insert(uid, sname.clone());
+            }
+            attempts_by_student_lesson
+                .entry((uid, lid))
+                .or_default()
+                .push(QuizAttemptItem {
+                    id: aid.to_string(),
+                    course_id: course_id.to_string(),
+                    lesson_id: lid.to_string(),
+                    user_id: uid.to_string(),
+                    student_name: sname,
+                    score_pct: score,
+                    status: st,
+                    answers: vec![],
+                    instructor_feedback: feedback,
+                    submitted_at: sub_at,
+                    graded_at: grad_at.unwrap_or_default(),
+                });
+        }
+
         let mut student_rows = Vec::with_capacity(enrollments.len());
         let mut completion_sum = 0.0_f64;
         let mut all_quiz_scores = Vec::new();
 
-        for (enrollment_id, user_id, status, completion_pct, enrolled_at, completed_at) in enrollments {
+        for (enrollment_id, user_id, enrolled_name, student_email, status, completion_pct, enrolled_at, completed_at) in enrollments {
             completion_sum += completion_pct;
 
             let progress_rows = sqlx::query_as::<_, (Uuid, bool, Option<f64>, i32)>(
@@ -1039,6 +1322,7 @@ impl LmsCoreService for LmsServiceImpl {
             let mut lesson_grades = Vec::with_capacity(lessons.len());
             let mut completed_count = 0_i32;
             let mut total_watch_sec = 0_i32;
+            let mut total_quiz_attempts = 0_i32;
             let mut student_quiz_scores = Vec::new();
 
             for (lid, ltitle, ltype) in &lessons {
@@ -1056,6 +1340,11 @@ impl LmsCoreService for LmsServiceImpl {
                     all_quiz_scores.push(s);
                 }
 
+                let lesson_attempts = attempts_by_student_lesson
+                    .remove(&(user_id, *lid))
+                    .unwrap_or_default();
+                total_quiz_attempts += lesson_attempts.len() as i32;
+
                 lesson_grades.push(LessonGradeItem {
                     lesson_id: lid.to_string(),
                     lesson_title: ltitle.clone(),
@@ -1063,6 +1352,7 @@ impl LmsCoreService for LmsServiceImpl {
                     is_completed,
                     quiz_score,
                     watch_time_seconds: watch_sec,
+                    attempts: lesson_attempts,
                 });
             }
 
@@ -1071,6 +1361,15 @@ impl LmsCoreService for LmsServiceImpl {
             } else {
                 let sum: f64 = student_quiz_scores.iter().sum();
                 Some((sum / student_quiz_scores.len() as f64 * 10.0).round() / 10.0)
+            };
+
+            let resolved_name = if !enrolled_name.trim().is_empty() {
+                enrolled_name
+            } else {
+                fallback_names
+                    .get(&user_id)
+                    .cloned()
+                    .unwrap_or_else(|| "Learner".to_string())
             };
 
             student_rows.push(StudentGradebookRow {
@@ -1084,6 +1383,9 @@ impl LmsCoreService for LmsServiceImpl {
                 enrolled_at,
                 completed_at: completed_at.unwrap_or_default(),
                 lesson_grades,
+                student_name: resolved_name,
+                student_email,
+                total_quiz_attempts,
             });
         }
 
@@ -1110,7 +1412,7 @@ impl LmsCoreService for LmsServiceImpl {
         }))
     }
 
-        #[tracing::instrument(skip(self, request))]
+    #[tracing::instrument(skip(self, request))]
     async fn list_lesson_comments(
         &self,
         request: Request<ListLessonCommentsRequest>,
@@ -1456,6 +1758,15 @@ impl LmsCoreService for LmsServiceImpl {
             return Err(Status::invalid_argument("ends_at must be after starts_at"));
         }
 
+        let hourly_rate_cents = req.hourly_rate_cents.max(0);
+        let currency = if req.currency.trim().is_empty() {
+            "USD".to_string()
+        } else {
+            req.currency.trim().to_uppercase()
+        };
+        let duration_mins = (ends_at - starts_at).num_minutes().max(1);
+        let slot_price_cents = ((hourly_rate_cents as f64) * (duration_mins as f64 / 60.0)).round() as i64;
+
         let slot_id = Uuid::new_v4();
         let instructor_name = if req.instructor_name.trim().is_empty() {
             "Instructor".to_string()
@@ -1465,8 +1776,11 @@ impl LmsCoreService for LmsServiceImpl {
 
         let (starts_str, ends_str): (String, String) = sqlx::query_as(
             r#"
-            INSERT INTO office_hour_slots (id, tenant_id, course_id, instructor_id, instructor_name, starts_at, ends_at, notes)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+            INSERT INTO office_hour_slots (
+                id, tenant_id, course_id, instructor_id, instructor_name,
+                starts_at, ends_at, notes, hourly_rate_cents, currency
+            )
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
             RETURNING
                 to_char(starts_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
                 to_char(ends_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
@@ -1480,6 +1794,8 @@ impl LmsCoreService for LmsServiceImpl {
         .bind(starts_at)
         .bind(ends_at)
         .bind(req.notes.trim())
+        .bind(hourly_rate_cents)
+        .bind(&currency)
         .fetch_one(&self.db)
         .await
         .map_err(|e| Status::internal(e.to_string()))?;
@@ -1494,6 +1810,9 @@ impl LmsCoreService for LmsServiceImpl {
             notes: req.notes.trim().to_string(),
             is_booked: false,
             appointment: None,
+            hourly_rate_cents,
+            slot_price_cents,
+            currency,
         }))
     }
 
@@ -1513,41 +1832,26 @@ impl LmsCoreService for LmsServiceImpl {
         let course_id = Uuid::parse_str(&req.course_id)
             .map_err(|_| Status::invalid_argument("Invalid course_id"))?;
 
-        let rows = sqlx::query_as::<
-            _,
-            (
-                Uuid,
-                Uuid,
-                String,
-                String,
-                String,
-                String,
-                Option<Uuid>,
-                Option<Uuid>,
-                Option<String>,
-                Option<String>,
-                Option<String>,
-                Option<String>,
-                Option<String>,
-                Option<String>,
-            ),
-        >(
+        let rows = sqlx::query_as::<_, OfficeHourSlotQueryRow>(
             r#"
             SELECT
-                s.id,
+                s.id AS slot_id,
                 s.instructor_id,
                 s.instructor_name,
-                to_char(s.starts_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
-                to_char(s.ends_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+                to_char(s.starts_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS starts_at,
+                to_char(s.ends_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS ends_at,
                 s.notes,
-                a.id,
+                s.hourly_rate_cents,
+                s.currency,
+                EXTRACT(EPOCH FROM (s.ends_at - s.starts_at))::float8 / 60.0 AS duration_mins,
+                a.id AS appt_id,
                 a.student_id,
                 a.student_name,
                 a.student_email,
                 a.agenda,
                 a.room_id,
-                a.status,
-                to_char(a.booked_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
+                a.status AS appt_status,
+                to_char(a.booked_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS booked_at
             FROM office_hour_slots s
             LEFT JOIN office_hour_appointments a
                 ON a.slot_id = s.id AND a.status = 'BOOKED'
@@ -1565,49 +1869,38 @@ impl LmsCoreService for LmsServiceImpl {
 
         let slots = rows
             .into_iter()
-            .map(
-                |(
-                    slot_id,
-                    instructor_id,
-                    instructor_name,
-                    starts_at,
-                    ends_at,
-                    notes,
-                    appt_id,
-                    student_id,
-                    student_name,
-                    student_email,
-                    agenda,
-                    room_id,
-                    appt_status,
-                    booked_at,
-                )| {
-                    let is_booked = appt_id.is_some();
-                    let appointment = appt_id.map(|aid| OfficeHourAppointmentItem {
-                        id: aid.to_string(),
-                        slot_id: slot_id.to_string(),
-                        student_id: student_id.map(|u| u.to_string()).unwrap_or_default(),
-                        student_name: student_name.unwrap_or_default(),
-                        student_email: student_email.unwrap_or_default(),
-                        agenda: agenda.unwrap_or_default(),
-                        room_id: room_id.unwrap_or_default(),
-                        status: appt_status.unwrap_or_else(|| "BOOKED".to_string()),
-                        booked_at: booked_at.unwrap_or_default(),
-                    });
+            .map(|r| {
+                let is_booked = r.appt_id.is_some();
+                let slot_price_cents = ((r.hourly_rate_cents as f64)
+                    * (r.duration_mins.max(1.0) / 60.0))
+                    .round() as i64;
+                let appointment = r.appt_id.map(|aid| OfficeHourAppointmentItem {
+                    id: aid.to_string(),
+                    slot_id: r.slot_id.to_string(),
+                    student_id: r.student_id.map(|u| u.to_string()).unwrap_or_default(),
+                    student_name: r.student_name.unwrap_or_default(),
+                    student_email: r.student_email.unwrap_or_default(),
+                    agenda: r.agenda.unwrap_or_default(),
+                    room_id: r.room_id.unwrap_or_default(),
+                    status: r.appt_status.unwrap_or_else(|| "BOOKED".to_string()),
+                    booked_at: r.booked_at.unwrap_or_default(),
+                });
 
-                    OfficeHourSlotItem {
-                        id: slot_id.to_string(),
-                        course_id: course_id.to_string(),
-                        instructor_id: instructor_id.to_string(),
-                        instructor_name,
-                        starts_at,
-                        ends_at,
-                        notes,
-                        is_booked,
-                        appointment,
-                    }
-                },
-            )
+                OfficeHourSlotItem {
+                    id: r.slot_id.to_string(),
+                    course_id: course_id.to_string(),
+                    instructor_id: r.instructor_id.to_string(),
+                    instructor_name: r.instructor_name,
+                    starts_at: r.starts_at,
+                    ends_at: r.ends_at,
+                    notes: r.notes,
+                    is_booked,
+                    appointment,
+                    hourly_rate_cents: r.hourly_rate_cents,
+                    slot_price_cents,
+                    currency: r.currency,
+                }
+            })
             .collect();
 
         Ok(Response::new(ListOfficeHourSlotsResponse { slots }))
@@ -1656,18 +1949,20 @@ impl LmsCoreService for LmsServiceImpl {
         let slot_id = Uuid::parse_str(&req.slot_id)
             .map_err(|_| Status::invalid_argument("Invalid slot_id"))?;
 
-        // Verify slot exists and belongs to this tenant
-        let exists: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM office_hour_slots WHERE id = $1 AND tenant_id = $2)",
+        let slot_rate: Option<i64> = sqlx::query_scalar(
+            "SELECT hourly_rate_cents FROM office_hour_slots WHERE id = $1 AND tenant_id = $2",
         )
         .bind(slot_id)
         .bind(tenant_id)
-        .fetch_one(&self.db)
+        .fetch_optional(&self.db)
         .await
         .map_err(|e| Status::internal(e.to_string()))?;
 
-        if !exists {
-            return Err(Status::not_found("Office hour slot not found"));
+        let hourly_rate = slot_rate.ok_or_else(|| Status::not_found("Office hour slot not found"))?;
+        if hourly_rate > 0 {
+            return Err(Status::permission_denied(
+                "Payment required before booking this paid appointment slot",
+            ));
         }
 
         let appt_id = Uuid::new_v4();
@@ -1677,8 +1972,7 @@ impl LmsCoreService for LmsServiceImpl {
         } else {
             req.student_name.trim().to_string()
         };
-
-                let insert_res = sqlx::query_scalar::<_, String>(
+        let insert_res = sqlx::query_scalar::<_, String>(
             r#"
             INSERT INTO office_hour_appointments
                 (id, tenant_id, slot_id, student_id, student_name, student_email, agenda, room_id, status)
@@ -2418,10 +2712,12 @@ impl LmsCoreService for LmsServiceImpl {
         // Ensure enrollment exists and update lesson_progress + overall course completion %
         let enrollment_id: Uuid = sqlx::query_scalar(
             r#"
-            INSERT INTO enrollments (id, tenant_id, user_id, course_id, status, completion_pct)
-            VALUES ($1, $2, $3, $4, 'ACTIVE', 0.00)
+            INSERT INTO enrollments (id, tenant_id, user_id, course_id, student_name, student_email, status, completion_pct)
+            VALUES ($1, $2, $3, $4, $5, $6, 'ACTIVE', 0.00)
             ON CONFLICT (tenant_id, user_id, course_id)
-            DO UPDATE SET status = enrollments.status
+            DO UPDATE SET
+                student_name = COALESCE(NULLIF(EXCLUDED.student_name, ''), enrollments.student_name),
+                student_email = COALESCE(NULLIF(EXCLUDED.student_email, ''), enrollments.student_email)
             RETURNING id
             "#,
         )
@@ -2429,6 +2725,8 @@ impl LmsCoreService for LmsServiceImpl {
         .bind(tenant_id)
         .bind(user_id)
         .bind(course_id)
+        .bind(&student_name)
+        .bind(req.student_email.trim())
         .fetch_one(&self.db)
         .await
         .map_err(|e| Status::internal(e.to_string()))?;
@@ -2721,6 +3019,375 @@ impl LmsCoreService for LmsServiceImpl {
             graded_at,
         }))
     }
+
+    #[tracing::instrument(skip(self, request))]
+    async fn create_checkout_order(
+        &self,
+        request: Request<CreateCheckoutOrderRequest>,
+    ) -> Result<Response<CheckoutOrderItem>, Status> {
+        crate::telemetry::attach_parent_trace(request.metadata());
+        let req = request.into_inner();
+        let ctx = req
+            .ctx
+            .ok_or_else(|| Status::invalid_argument("Missing RequestContext"))?;
+
+        let tenant_id = Uuid::parse_str(&ctx.tenant_id)
+            .map_err(|_| Status::invalid_argument("Invalid tenant_id"))?;
+        let user_id = Uuid::parse_str(&ctx.user_id)
+            .map_err(|_| Status::invalid_argument("Invalid user_id"))?;
+
+        let provider = if req.provider.trim().is_empty() {
+            "STRIPE".to_string()
+        } else {
+            req.provider.trim().to_uppercase()
+        };
+
+        let order_id = Uuid::new_v4();
+
+        if req.item_type == "OFFICE_HOUR_SLOT" {
+            let slot_id = Uuid::parse_str(&req.slot_id)
+                .map_err(|_| Status::invalid_argument("Invalid slot_id"))?;
+
+            let slot_row: Option<(Uuid, String, i64, String, f64, bool)> = sqlx::query_as(
+                r#"
+                SELECT
+                    s.course_id,
+                    s.instructor_name,
+                    s.hourly_rate_cents,
+                    s.currency,
+                    EXTRACT(EPOCH FROM (s.ends_at - s.starts_at))::float8 / 60.0 AS duration_mins,
+                    EXISTS(SELECT 1 FROM office_hour_appointments a WHERE a.slot_id = s.id AND a.status = 'BOOKED')
+                FROM office_hour_slots s
+                WHERE s.id = $1 AND s.tenant_id = $2
+                "#,
+            )
+            .bind(slot_id)
+            .bind(tenant_id)
+            .fetch_optional(&self.db)
+            .await
+            .map_err(|e| Status::internal(e.to_string()))?;
+
+            let (course_id, inst_name, hourly_rate, currency, duration_mins, is_booked) =
+                slot_row.ok_or_else(|| Status::not_found("Office hour slot not found"))?;
+
+            if is_booked {
+                return Err(Status::already_exists("This slot has already been booked"));
+            }
+            if hourly_rate <= 0 {
+                return Err(Status::invalid_argument("This office hour slot is free"));
+            }
+
+            let amount_cents =
+                ((hourly_rate as f64) * (duration_mins.max(1.0) / 60.0)).round() as i64;
+            let item_title = format!(
+                "1-on-1 Session with {} ({} min)",
+                inst_name,
+                duration_mins.round() as i64
+            );
+
+            sqlx::query(
+                r#"
+                INSERT INTO payment_orders (
+                    id, tenant_id, user_id, student_name, student_email,
+                    item_type, course_id, slot_id, billing_interval,
+                    amount_cents, currency, provider, status, agenda
+                )
+                VALUES ($1, $2, $3, $4, $5, 'OFFICE_HOUR_SLOT', $6, $7, '', $8, $9, $10, 'PENDING', $11)
+                "#,
+            )
+            .bind(order_id)
+            .bind(tenant_id)
+            .bind(user_id)
+            .bind(req.student_name.trim())
+            .bind(req.student_email.trim())
+            .bind(course_id)
+            .bind(slot_id)
+            .bind(amount_cents)
+            .bind(&currency)
+            .bind(&provider)
+            .bind(req.agenda.trim())
+            .execute(&self.db)
+            .await
+            .map_err(|e| Status::internal(e.to_string()))?;
+
+            return Ok(Response::new(CheckoutOrderItem {
+                order_id: order_id.to_string(),
+                item_type: "OFFICE_HOUR_SLOT".to_string(),
+                item_title,
+                billing_interval: String::new(),
+                amount_cents,
+                currency,
+                provider,
+                status: "PENDING".to_string(),
+            }));
+        }
+
+        // Course One-Time or Subscription Order
+        let course_id = Uuid::parse_str(&req.course_id)
+            .map_err(|_| Status::invalid_argument("Invalid course_id"))?;
+
+        let course_row: Option<(String, String, String, i64, String)> = sqlx::query_as(
+            "SELECT title, billing_type, billing_interval, price_cents, currency FROM courses WHERE id = $1 AND tenant_id = $2",
+        )
+        .bind(course_id)
+        .bind(tenant_id)
+        .fetch_optional(&self.db)
+        .await
+        .map_err(|e| Status::internal(e.to_string()))?;
+
+        let (title, billing_type, billing_interval, price_cents, currency) =
+            course_row.ok_or_else(|| Status::not_found("Course not found"))?;
+
+        if price_cents <= 0 || billing_type == "FREE" {
+            return Err(Status::invalid_argument("This course is free and requires no payment"));
+        }
+
+        let item_type = if billing_type == "SUBSCRIPTION" {
+            "COURSE_SUBSCRIPTION".to_string()
+        } else {
+            "COURSE_ONE_TIME".to_string()
+        };
+
+        sqlx::query(
+            r#"
+            INSERT INTO payment_orders (
+                id, tenant_id, user_id, student_name, student_email,
+                item_type, course_id, slot_id, billing_interval,
+                amount_cents, currency, provider, status
+            )
+            VALUES ($1, $2, $3, $4, $5, $6, $7, NULL, $8, $9, $10, $11, 'PENDING')
+            "#,
+        )
+        .bind(order_id)
+        .bind(tenant_id)
+        .bind(user_id)
+        .bind(req.student_name.trim())
+        .bind(req.student_email.trim())
+        .bind(&item_type)
+        .bind(course_id)
+        .bind(&billing_interval)
+        .bind(price_cents)
+        .bind(&currency)
+        .bind(&provider)
+        .execute(&self.db)
+        .await
+        .map_err(|e| Status::internal(e.to_string()))?;
+
+        Ok(Response::new(CheckoutOrderItem {
+            order_id: order_id.to_string(),
+            item_type,
+            item_title: title,
+            billing_interval,
+            amount_cents: price_cents,
+            currency,
+            provider,
+            status: "PENDING".to_string(),
+        }))
+    }
+
+    #[tracing::instrument(skip(self, request))]
+    async fn confirm_payment_order(
+        &self,
+        request: Request<ConfirmPaymentOrderRequest>,
+    ) -> Result<Response<ConfirmPaymentResponse>, Status> {
+        crate::telemetry::attach_parent_trace(request.metadata());
+        let req = request.into_inner();
+        let order_id = Uuid::parse_str(&req.order_id)
+            .map_err(|_| Status::invalid_argument("Invalid order_id"))?;
+
+        let order_row: Option<(
+            Uuid,
+            Uuid,
+            String,
+            String,
+            String,
+            Option<Uuid>,
+            Option<Uuid>,
+            String,
+            String,
+        )> = sqlx::query_as(
+            r#"
+            UPDATE payment_orders
+            SET status = 'PAID',
+                provider = COALESCE(NULLIF($2, ''), provider),
+                provider_session_id = COALESCE(NULLIF($3, ''), provider_session_id),
+                provider_subscription_id = COALESCE(NULLIF($4, ''), provider_subscription_id),
+                paid_at = NOW()
+            WHERE id = $1
+            RETURNING
+                tenant_id, user_id, student_name, student_email,
+                item_type, course_id, slot_id, billing_interval, agenda
+            "#,
+        )
+        .bind(order_id)
+        .bind(req.provider.trim())
+        .bind(req.provider_session_id.trim())
+        .bind(req.provider_subscription_id.trim())
+        .fetch_optional(&self.db)
+        .await
+        .map_err(|e| Status::internal(e.to_string()))?;
+
+        let (
+            tenant_id,
+            user_id,
+            student_name,
+            student_email,
+            item_type,
+            course_id_opt,
+            slot_id_opt,
+            billing_interval,
+            agenda,
+        ) = order_row.ok_or_else(|| Status::not_found("Payment order not found"))?;
+
+        if item_type == "OFFICE_HOUR_SLOT" {
+            let slot_id = slot_id_opt
+                .ok_or_else(|| Status::internal("Missing slot_id on office hour order"))?;
+            let appt_id = Uuid::new_v4();
+            let room_id = format!("office-{}", appt_id);
+            let display_name = if student_name.trim().is_empty() {
+                "Learner".to_string()
+            } else {
+                student_name
+            };
+
+            let res = sqlx::query(
+                r#"
+                INSERT INTO office_hour_appointments
+                    (id, tenant_id, slot_id, student_id, student_name, student_email, agenda, room_id, status)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'BOOKED')
+                "#,
+            )
+            .bind(appt_id)
+            .bind(tenant_id)
+            .bind(slot_id)
+            .bind(user_id)
+            .bind(&display_name)
+            .bind(&student_email)
+            .bind(&agenda)
+            .bind(&room_id)
+            .execute(&self.db)
+            .await;
+
+            if let Err(sqlx::Error::Database(db_err)) = res {
+                if db_err.is_unique_violation() {
+                    return Err(Status::already_exists(
+                        "Slot was booked by another student while payment was processing",
+                    ));
+                }
+                return Err(Status::internal(db_err.to_string()));
+            }
+
+            return Ok(Response::new(ConfirmPaymentResponse {
+                success: true,
+                item_type,
+                course_id: course_id_opt.map(|u| u.to_string()).unwrap_or_default(),
+                appointment_id: appt_id.to_string(),
+                room_id,
+                access_expires_at: String::new(),
+            }));
+        }
+
+        // Fulfill COURSE_ONE_TIME or COURSE_SUBSCRIPTION enrollment
+        let course_id = course_id_opt
+            .ok_or_else(|| Status::internal("Missing course_id on course order"))?;
+
+                let days_to_add = if item_type == "COURSE_SUBSCRIPTION" {
+            Some(interval_days(&billing_interval))
+        } else {
+            None
+        };
+
+        let expires_str: Option<String> = sqlx::query_scalar(
+            r#"
+            INSERT INTO enrollments (
+                id, tenant_id, user_id, course_id, student_name, student_email,
+                status, completion_pct, access_expires_at, external_subscription_id
+            )
+            VALUES (
+                $1, $2, $3, $4, $5, $6,
+                'ACTIVE', 0.00,
+                CASE WHEN $7::BIGINT IS NOT NULL THEN NOW() + ($7 || ' days')::INTERVAL ELSE NULL END,
+                $8
+            )
+            ON CONFLICT (tenant_id, user_id, course_id)
+            DO UPDATE SET
+                status = 'ACTIVE',
+                student_name = COALESCE(NULLIF(EXCLUDED.student_name, ''), enrollments.student_name),
+                student_email = COALESCE(NULLIF(EXCLUDED.student_email, ''), enrollments.student_email),
+                external_subscription_id = COALESCE(NULLIF(EXCLUDED.external_subscription_id, ''), enrollments.external_subscription_id),
+                access_expires_at = CASE
+                    WHEN $7::BIGINT IS NOT NULL THEN GREATEST(COALESCE(enrollments.access_expires_at, NOW()), NOW()) + ($7 || ' days')::INTERVAL
+                    ELSE NULL
+                END
+            RETURNING to_char(access_expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
+            "#,
+        )
+        .bind(Uuid::new_v4())
+        .bind(tenant_id)
+        .bind(user_id)
+        .bind(course_id)
+        .bind(&student_name)
+        .bind(&student_email)
+        .bind(days_to_add)
+        .bind(req.provider_subscription_id.trim())
+        .fetch_one(&self.db)
+        .await
+        .map_err(|e| Status::internal(e.to_string()))?;
+
+        Ok(Response::new(ConfirmPaymentResponse {
+            success: true,
+            item_type,
+            course_id: course_id.to_string(),
+            appointment_id: String::new(),
+            room_id: String::new(),
+            access_expires_at: expires_str.unwrap_or_default(),
+        }))
+    }
+
+    #[tracing::instrument(skip(self, request))]
+    async fn renew_course_subscription(
+        &self,
+        request: Request<RenewSubscriptionRequest>,
+    ) -> Result<Response<MutateResponse>, Status> {
+        crate::telemetry::attach_parent_trace(request.metadata());
+        let req = request.into_inner();
+        let sub_id = req.provider_subscription_id.trim();
+        if sub_id.is_empty() {
+            return Err(Status::invalid_argument("provider_subscription_id is required"));
+        }
+
+        let interval_opt: Option<String> = sqlx::query_scalar(
+            r#"
+            SELECT c.billing_interval
+            FROM enrollments e
+            JOIN courses c ON c.id = e.course_id
+            WHERE e.external_subscription_id = $1
+            LIMIT 1
+            "#,
+        )
+        .bind(sub_id)
+        .fetch_optional(&self.db)
+        .await
+        .map_err(|e| Status::internal(e.to_string()))?;
+
+        let days = interval_days(&interval_opt.unwrap_or_else(|| "MONTHLY".to_string()));
+
+        sqlx::query(
+            r#"
+            UPDATE enrollments
+            SET status = 'ACTIVE',
+                access_expires_at = GREATEST(COALESCE(access_expires_at, NOW()), NOW()) + ($2 || ' days')::INTERVAL
+            WHERE external_subscription_id = $1
+            "#,
+        )
+        .bind(sub_id)
+        .bind(days)
+        .execute(&self.db)
+        .await
+        .map_err(|e| Status::internal(e.to_string()))?;
+
+        Ok(Response::new(MutateResponse { success: true }))
+    }
 }
 
 fn slugify_title(raw: &str) -> String {
@@ -2740,6 +3407,17 @@ fn slugify_title(raw: &str) -> String {
         collapsed
     }
 }
+
+fn interval_days(billing_interval: &str) -> i64 {
+    match billing_interval.trim().to_uppercase().as_str() {
+        "MONTHLY" => 30,
+        "QUARTERLY" => 90,
+        "SEMI_ANNUAL" => 180,
+        "YEARLY" => 365,
+        _ => 30,
+    }
+}
+
 
 fn estimate_reading_minutes(markdown: &str) -> i32 {
     let words = markdown.split_whitespace().count();

@@ -14,6 +14,7 @@ import { LessonDiscussionComponent } from '../lesson-discussion-component/lesson
 import { ScheduleReminderModalComponent } from '../schedule-reminder-modal-component/schedule-reminder-modal-component';
 import { OfficeHoursModalComponent } from '../office-hours-modal-component/office-hours-modal-component';
 import { CourseReviewsComponent } from '../course-reviews-component/course-reviews-component';
+import { PaymentCheckoutModalComponent } from '../payment-checkout-modal-component/payment-checkout-modal-component';
 
 export interface LessonDto {
   id: string;
@@ -41,6 +42,12 @@ export interface CourseDetailDto {
   description: string;
   instructorId: string;
   modules: ModuleDto[];
+  billingType: 'FREE' | 'ONE_TIME' | 'SUBSCRIPTION' | string;
+  billingInterval: string;
+  priceCents: number;
+  currency: string;
+  hasActiveAccess: boolean;
+  accessExpiresAt: string;
 }
 
 @Component({
@@ -57,6 +64,7 @@ export interface CourseDetailDto {
     ScheduleReminderModalComponent,
     OfficeHoursModalComponent,
     CourseReviewsComponent,
+    PaymentCheckoutModalComponent,
   ],
   selector: 'binaq-course-detail-component',
   styleUrl: './course-detail-component.css',
@@ -75,6 +83,11 @@ export class CourseDetailComponent implements OnInit {
   readonly showEditCourse = signal(false);
   readonly saving = signal(false);
   readonly updatingProgress = signal(false);
+
+  readonly showCourseCheckout = signal(false);
+  editCourseBillingType: 'FREE' | 'ONE_TIME' | 'SUBSCRIPTION' = 'FREE';
+  editCourseBillingInterval: 'MONTHLY' | 'QUARTERLY' | 'SEMI_ANNUAL' | 'YEARLY' = 'MONTHLY';
+  editCoursePriceDollars = 0;
 
   showScheduleModal = signal(false);
   showOfficeHours = signal(false);
@@ -255,15 +268,29 @@ export class CourseDetailComponent implements OnInit {
     if (!c) return;
     this.editCourseTitle = c.title;
     this.editCourseDescription = c.description;
+    this.editCourseBillingType = (c.billingType as 'FREE' | 'ONE_TIME' | 'SUBSCRIPTION') || 'FREE';
+    this.editCourseBillingInterval =
+      (c.billingInterval as 'MONTHLY' | 'QUARTERLY' | 'SEMI_ANNUAL' | 'YEARLY') || 'MONTHLY';
+    this.editCoursePriceDollars = (c.priceCents || 0) / 100;
     this.showEditCourse.set(true);
   }
 
   saveCourseEdit(): void {
     if (!this.editCourseTitle.trim()) return;
+    const priceCents =
+      this.editCourseBillingType === 'FREE'
+        ? 0
+        : Math.max(0, Math.round((Number(this.editCoursePriceDollars) || 0) * 100));
+
     this.http
       .put(`/api/v1/courses/${this.courseId}`, {
         title: this.editCourseTitle.trim(),
         description: this.editCourseDescription.trim(),
+        billingType: priceCents === 0 ? 'FREE' : this.editCourseBillingType,
+        billingInterval:
+          this.editCourseBillingType === 'SUBSCRIPTION' ? this.editCourseBillingInterval : '',
+        priceCents,
+        currency: this.course()?.currency || 'USD',
       })
       .subscribe({
         next: () => {

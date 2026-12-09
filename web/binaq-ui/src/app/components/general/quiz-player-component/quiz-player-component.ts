@@ -237,6 +237,14 @@ export class QuizPlayerComponent implements OnChanges {
     return Math.round((sum / this.gradingAnswersDraft.length) * 1000) / 10;
   }
 
+  getQuestionById(questionId: string): QuizQuestionDto | undefined {
+    return this.questions.find((q) => q.id === questionId);
+  }
+
+  isAttemptOptionSelected(ans: QuizAnswerEntryDto, optionId: string): boolean {
+    return (ans.selectedOptionIds ?? []).includes(optionId);
+  }
+
   saveManualGrade(attemptId: string): void {
     if (!this.courseId || !this.lessonId) return;
     this.savingGrade.set(true);

@@ -59,7 +59,12 @@ public class CourseServiceImpl implements CourseService {
                             c.getIsEnrolled(),
                             c.getCompletionPercentage(),
                             c.getAverageRating(),
-                            c.getReviewCount()
+                            c.getReviewCount(),
+                            c.getBillingType(),
+                            c.getBillingInterval(),
+                            c.getPriceCents(),
+                            c.getCurrency(),
+                            c.getAccessExpiresAt()
                     ))
                     .toList();
 
@@ -72,28 +77,39 @@ public class CourseServiceImpl implements CourseService {
         RequestContext ctx = buildContext(jwt);
 
         return Mono.fromCallable(() -> {
-            var resp = lmsStub.enrollUser(EnrollUserRequest.newBuilder()
-                    .setCtx(ctx)
-                    .setCourseId(courseId)
-                    .build());
+            try {
+                var resp = lmsStub.enrollUser(EnrollUserRequest.newBuilder()
+                        .setCtx(ctx)
+                        .setCourseId(courseId)
+                        .build());
 
-            return ResponseEntity.ok(Map.of(
-                    "enrollmentId", resp.getEnrollmentId(),
-                    "status", resp.getStatus()
-            ));
+                return ResponseEntity.ok(Map.of(
+                        "enrollmentId", resp.getEnrollmentId(),
+                        "status", resp.getStatus()
+                ));
+            } catch (io.grpc.StatusRuntimeException ex) {
+                if (ex.getStatus().getCode() == io.grpc.Status.Code.PERMISSION_DENIED) {
+                    throw new ResponseStatusException(HttpStatus.PAYMENT_REQUIRED, ex.getStatus().getDescription());
+                }
+                throw ex;
+            }
         }).subscribeOn(Schedulers.boundedElastic());
     }
 
     @Override
     public Mono<ResponseEntity<ProgressUpdateResponse>> updateLessonProgress(Jwt jwt, String courseId, String lessonId, ProgressUpdatePayload body) {
         RequestContext ctx = buildContext(jwt);
+        String studentName = resolveJwtDisplayName(jwt);
+        String studentEmail = jwt != null && jwt.getClaimAsString("email") != null ? jwt.getClaimAsString("email") : "";
 
         return Mono.fromCallable(() -> {
             var builder = UpdateProgressRequest.newBuilder()
                     .setCtx(ctx)
                     .setCourseId(courseId)
                     .setLessonId(lessonId)
-                    .setCompleted(body.completed());
+                    .setCompleted(body.completed())
+                    .setStudentName(studentName)
+                    .setStudentEmail(studentEmail);
 
             if (body.quizScore() != null) {
                 builder.setQuizScore(body.quizScore());
@@ -143,11 +159,14 @@ public class CourseServiceImpl implements CourseService {
             List<StudentGradebookRowDto> students = resp.getStudentsList().stream()
                     .map(s -> new StudentGradebookRowDto(
                             s.getUserId(),
+                            s.getStudentName(),
+                            s.getStudentEmail(),
                             s.getStatus(),
                             s.getCompletionPct(),
                             s.getCompletedLessons(),
                             s.getTotalLessons(),
                             s.hasAverageQuizScore() ? s.getAverageQuizScore() : null,
+                            s.getTotalQuizAttempts(),
                             s.getTotalWatchTimeSeconds(),
                             s.getEnrolledAt(),
                             s.getCompletedAt(),
@@ -158,7 +177,10 @@ public class CourseServiceImpl implements CourseService {
                                             lg.getContentType(),
                                             lg.getIsCompleted(),
                                             lg.hasQuizScore() ? lg.getQuizScore() : null,
-                                            lg.getWatchTimeSeconds()
+                                            lg.getWatchTimeSeconds(),
+                                            lg.getAttemptsList().stream()
+                                                    .map(this::toAttemptDto)
+                                                    .toList()
                                     ))
                                     .toList()
                     ))
@@ -178,16 +200,35 @@ public class CourseServiceImpl implements CourseService {
     @Override
     public Mono<ResponseEntity<Map<String, Boolean>>> updateCourse(Jwt jwt, String courseId, UpdateCoursePayload body) {
         RequestContext ctx = buildContext(jwt);
+        long priceCents = body.priceCents() != null ? Math.max(0L, body.priceCents()) : 0L;
+        String billingType = priceCents == 0 ? "FREE"
+                : (body.billingType() != null && !body.billingType().isBlank()
+                ? body.billingType().trim().toUpperCase()
+                : "ONE_TIME");
+        String billingInterval = "SUBSCRIPTION".equals(billingType)
+                ? (body.billingInterval() != null && !body.billingInterval().isBlank()
+                ? body.billingInterval().trim().toUpperCase()
+                : "MONTHLY")
+                : "";
+        String currency = body.currency() != null && !body.currency().isBlank()
+                ? body.currency().trim().toUpperCase()
+                : "USD";
+
         return Mono.fromCallable(() -> {
             var resp = lmsStub.updateCourse(UpdateCourseRequest.newBuilder()
                     .setCtx(ctx)
                     .setCourseId(courseId)
                     .setTitle(body.title() != null ? body.title() : "")
                     .setDescription(body.description() != null ? body.description() : "")
+                    .setBillingType(billingType)
+                    .setBillingInterval(billingInterval)
+                    .setPriceCents(priceCents)
+                    .setCurrency(currency)
                     .build());
             return ResponseEntity.ok(Map.of("success", resp.getSuccess()));
         }).subscribeOn(Schedulers.boundedElastic());
     }
+
 
     @Override
     public Mono<ResponseEntity<Map<String, Boolean>>> deleteCourse(Jwt jwt, String courseId) {
@@ -241,13 +282,35 @@ public class CourseServiceImpl implements CourseService {
     @Override
     public Mono<ResponseEntity<Map<String, String>>> createCourse(Jwt jwt, CreateCoursePayload body) {
         RequestContext ctx = buildContext(jwt);
+        String creatorName = resolveJwtDisplayName(jwt);
+        String creatorEmail = jwt != null && jwt.getClaimAsString("email") != null ? jwt.getClaimAsString("email") : "";
+
+        long priceCents = body.priceCents() != null ? Math.max(0L, body.priceCents()) : 0L;
+        String billingType = priceCents == 0 ? "FREE"
+                : (body.billingType() != null && !body.billingType().isBlank()
+                ? body.billingType().trim().toUpperCase()
+                : "ONE_TIME");
+        String billingInterval = "SUBSCRIPTION".equals(billingType)
+                ? (body.billingInterval() != null && !body.billingInterval().isBlank()
+                ? body.billingInterval().trim().toUpperCase()
+                : "MONTHLY")
+                : "";
+        String currency = body.currency() != null && !body.currency().isBlank()
+                ? body.currency().trim().toUpperCase()
+                : "USD";
 
         return Mono.fromCallable(() -> {
             var grpcReq = CreateCourseRequest.newBuilder()
                     .setCtx(ctx)
                     .setTitle(body.title() != null ? body.title() : "")
                     .setDescription(body.description() != null ? body.description() : "")
-                    .setAutoEnrollCreator(body.autoEnrollCreator())
+                    .setAutoEnrollCreator(true)
+                    .setBillingType(billingType)
+                    .setBillingInterval(billingInterval)
+                    .setPriceCents(priceCents)
+                    .setCurrency(currency)
+                    .setCreatorName(creatorName)
+                    .setCreatorEmail(creatorEmail)
                     .build();
 
             var resp = lmsStub.createCourse(grpcReq);
@@ -402,7 +465,13 @@ public class CourseServiceImpl implements CourseService {
                     resp.getTitle(),
                     resp.getDescription(),
                     resp.getInstructorId(),
-                    modules
+                    modules,
+                    resp.getBillingType(),
+                    resp.getBillingInterval(),
+                    resp.getPriceCents(),
+                    resp.getCurrency(),
+                    resp.getHasActiveAccess(),
+                    resp.getAccessExpiresAt()
             ));
         }).subscribeOn(Schedulers.boundedElastic());
     }
@@ -702,6 +771,10 @@ public class CourseServiceImpl implements CourseService {
             CreateOfficeHourSlotPayload body) {
         RequestContext ctx = buildContext(jwt);
         String instructorName = resolveJwtDisplayName(jwt);
+        long rateCents = body.hourlyRateCents() != null ? Math.max(0L, body.hourlyRateCents()) : 0L;
+        String currency = body.currency() != null && !body.currency().isBlank()
+                ? body.currency().trim().toUpperCase()
+                : "USD";
 
         return Mono.fromCallable(() -> {
             var slot = lmsStub.createOfficeHourSlot(CreateOfficeHourSlotRequest.newBuilder()
@@ -711,11 +784,14 @@ public class CourseServiceImpl implements CourseService {
                     .setStartsAtIso(body.startsAtIso() != null ? body.startsAtIso() : "")
                     .setEndsAtIso(body.endsAtIso() != null ? body.endsAtIso() : "")
                     .setNotes(body.notes() != null ? body.notes() : "")
+                    .setHourlyRateCents(rateCents)
+                    .setCurrency(currency)
                     .build());
 
             return ResponseEntity.ok(toSlotDto(slot));
         }).subscribeOn(Schedulers.boundedElastic());
     }
+
 
     @Override
     public Mono<ResponseEntity<Map<String, Boolean>>> deleteOfficeHourSlot(
@@ -779,6 +855,7 @@ public class CourseServiceImpl implements CourseService {
                 if (ex.getStatus().getCode() == io.grpc.Status.Code.ALREADY_EXISTS) {
                     throw new ResponseStatusException(HttpStatus.CONFLICT, "This office hour slot was just booked by another student");
                 }
+                if (ex.getStatus().getCode() == io.grpc.Status.Code.PERMISSION_DENIED) { throw new ResponseStatusException(HttpStatus.PAYMENT_REQUIRED, ex.getStatus().getDescription()); }
                 throw ex;
             }
         }).subscribeOn(Schedulers.boundedElastic());
@@ -870,13 +947,10 @@ public class CourseServiceImpl implements CourseService {
     }
 
     @Override
-    public Mono<ResponseEntity<QuizAttemptDto>> submitQuizAttempt(
-            Jwt jwt,
-            String courseId,
-            String lessonId,
-            SubmitQuizAttemptPayload body) {
+    public Mono<ResponseEntity<QuizAttemptDto>> submitQuizAttempt(Jwt jwt, String courseId, String lessonId, SubmitQuizAttemptPayload body) {
         RequestContext ctx = buildContext(jwt);
         String studentName = resolveJwtDisplayName(jwt);
+        String studentEmail = jwt != null && jwt.getClaimAsString("email") != null ? jwt.getClaimAsString("email") : "";
 
         return Mono.fromCallable(() -> {
             var reqBuilder = SubmitQuizAttemptRequest.newBuilder()
@@ -884,6 +958,7 @@ public class CourseServiceImpl implements CourseService {
                     .setCourseId(courseId)
                     .setLessonId(lessonId)
                     .setStudentName(studentName)
+                    .setStudentEmail(studentEmail)
                     .setScorePct(body.scorePct())
                     .setHasOpenEnded(body.hasOpenEnded());
 
@@ -1018,7 +1093,10 @@ public class CourseServiceImpl implements CourseService {
                 s.getEndsAt(),
                 s.getNotes(),
                 s.getIsBooked(),
-                s.hasAppointment() ? toAppointmentDto(s.getAppointment()) : null
+                s.hasAppointment() ? toAppointmentDto(s.getAppointment()) : null,
+                s.getHourlyRateCents(),
+                s.getSlotPriceCents(),
+                s.getCurrency()
         );
     }
 

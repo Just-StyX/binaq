@@ -438,8 +438,174 @@ curl -fsS -X DELETE "${BASE_URL}/api/v1/courses/${COURSE_ID}" \
   -H "X-XSRF-TOKEN: ${INST_XSRF}" > /dev/null
 echo "  -> OK: WebSocket signaling upgraded (101) & test course cleaned up"
 
-echo "=================================================="
-echo " ALL 15 SMOKE TEST STAGES PASSED!"
-echo "=================================================="
+# 16. Verify Paid Courses, Recurring Subscriptions & Paid Hourly Office Hours
+echo "[16/16] Verifying Paid Courses, Subscriptions & Paid Hourly Office Hours..."
 
+# 16a. Instructor creates a One-Time Paid Course ($49.00)
+PAID_COURSE_ID=$(curl -fsS -X POST "${BASE_URL}/api/v1/courses" \
+  -b "${INST_COOKIES}" \
+  -H "Authorization: Bearer ${INST_TOKEN}" \
+  -H "X-XSRF-TOKEN: ${INST_XSRF}" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "title": "Smoke Paid One-Time Architecture Course",
+    "description": "Paid one-time course verification",
+    "autoEnrollCreator": true,
+    "billingType": "ONE_TIME",
+    "priceCents": 4900,
+    "currency": "USD"
+  }' | python3 -c "import sys,json; print(json.load(sys.stdin)['courseId'])")
+
+if [[ -z "${PAID_COURSE_ID}" || "${PAID_COURSE_ID}" == "null" ]]; then
+  echo "  -> FAIL: Did not receive courseId for one-time paid course"
+  exit 1
+fi
+
+# 16b. Verify free self-enroll is blocked with HTTP 402 Payment Required
+FREE_ENROLL_STATUS=$(curl -s -o /dev/null -w "%{http_code}" -X POST \
+  "${BASE_URL}/api/v1/courses/${PAID_COURSE_ID}/enroll" \
+  -b "${STUD_COOKIES}" \
+  -H "Authorization: Bearer ${STUD_TOKEN}" \
+  -H "X-XSRF-TOKEN: ${STUD_XSRF}")
+
+if [[ "${FREE_ENROLL_STATUS}" != "402" ]]; then
+  echo "  -> FAIL: Expected 402 Payment Required for unpurchased course enroll, got ${FREE_ENROLL_STATUS}"
+  exit 1
+fi
+
+# 16c. Student initiates & completes One-Time Course Checkout (Apple Pay sandbox)
+PAID_ORDER_ID=$(curl -fsS -X POST "${BASE_URL}/api/v1/payments/checkout" \
+  -b "${STUD_COOKIES}" \
+  -H "Authorization: Bearer ${STUD_TOKEN}" \
+  -H "X-XSRF-TOKEN: ${STUD_XSRF}" \
+  -H "Content-Type: application/json" \
+  -d "{
+    \"itemType\": \"COURSE_ONE_TIME\",
+    \"courseId\": \"${PAID_COURSE_ID}\",
+    \"provider\": \"APPLE_PAY\"
+  }" | python3 -c "import sys,json; print(json.load(sys.stdin)['orderId'])")
+
+curl -fsS -X POST "${BASE_URL}/api/v1/payments/checkout/${PAID_ORDER_ID}/sandbox-complete" \
+  -b "${STUD_COOKIES}" \
+  -H "Authorization: Bearer ${STUD_TOKEN}" \
+  -H "X-XSRF-TOKEN: ${STUD_XSRF}" | grep -q '"success":true'
+
+HAS_PAID_ACCESS=$(curl -fsS "${BASE_URL}/api/v1/courses/${PAID_COURSE_ID}" \
+  -H "Authorization: Bearer ${STUD_TOKEN}" \
+  | python3 -c "import sys,json; print(str(json.load(sys.stdin)['hasActiveAccess']).lower())")
+
+if [[ "${HAS_PAID_ACCESS}" != "true" ]]; then
+  echo "  -> FAIL: Expected hasActiveAccess=true after one-time checkout, got '${HAS_PAID_ACCESS}'"
+  exit 1
+fi
+echo "  -> OK: One-time paid course blocked 402 on free enroll & unlocked via checkout"
+
+# 16d. Instructor creates a Quarterly Subscription Course ($79.00 / quarter)
+SUB_COURSE_ID=$(curl -fsS -X POST "${BASE_URL}/api/v1/courses" \
+  -b "${INST_COOKIES}" \
+  -H "Authorization: Bearer ${INST_TOKEN}" \
+  -H "X-XSRF-TOKEN: ${INST_XSRF}" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "title": "Smoke Quarterly Subscription Workshop",
+    "description": "Recurring quarterly subscription verification",
+    "autoEnrollCreator": true,
+    "billingType": "SUBSCRIPTION",
+    "billingInterval": "QUARTERLY",
+    "priceCents": 7900,
+    "currency": "USD"
+  }' | python3 -c "import sys,json; print(json.load(sys.stdin)['courseId'])")
+
+SUB_ORDER_ID=$(curl -fsS -X POST "${BASE_URL}/api/v1/payments/checkout" \
+  -b "${STUD_COOKIES}" \
+  -H "Authorization: Bearer ${STUD_TOKEN}" \
+  -H "X-XSRF-TOKEN: ${STUD_XSRF}" \
+  -H "Content-Type: application/json" \
+  -d "{
+    \"itemType\": \"COURSE_SUBSCRIPTION\",
+    \"courseId\": \"${SUB_COURSE_ID}\",
+    \"provider\": \"PAYPAL\"
+  }" | python3 -c "import sys,json; print(json.load(sys.stdin)['orderId'])")
+
+SUB_EXPIRES_AT=$(curl -fsS -X POST "${BASE_URL}/api/v1/payments/checkout/${SUB_ORDER_ID}/sandbox-complete" \
+  -b "${STUD_COOKIES}" \
+  -H "Authorization: Bearer ${STUD_TOKEN}" \
+  -H "X-XSRF-TOKEN: ${STUD_XSRF}" \
+  | python3 -c "import sys,json; print(json.load(sys.stdin)['accessExpiresAt'])")
+
+if [[ -z "${SUB_EXPIRES_AT}" || "${SUB_EXPIRES_AT}" == "null" ]]; then
+  echo "  -> FAIL: Expected non-empty accessExpiresAt for subscription course"
+  exit 1
+fi
+echo "  -> OK: Quarterly subscription activated (expires: ${SUB_EXPIRES_AT})"
+
+# 16e. Instructor publishes a Paid 30-min Office Hour Slot at $80/hr ($40.00 pro-rated)
+SLOT_START=$(python3 -c "from datetime import datetime, timedelta, timezone; print((datetime.now(timezone.utc) + timedelta(hours=2)).strftime('%Y-%m-%dT%H:%M:%SZ'))")
+SLOT_END=$(python3 -c "from datetime import datetime, timedelta, timezone; print((datetime.now(timezone.utc) + timedelta(hours=2, minutes=30)).strftime('%Y-%m-%dT%H:%M:%SZ'))")
+
+SLOT_JSON=$(curl -fsS -X POST "${BASE_URL}/api/v1/courses/${PAID_COURSE_ID}/office-hours" \
+  -b "${INST_COOKIES}" \
+  -H "Authorization: Bearer ${INST_TOKEN}" \
+  -H "X-XSRF-TOKEN: ${INST_XSRF}" \
+  -H "Content-Type: application/json" \
+  -d "{
+    \"startsAtIso\": \"${SLOT_START}\",
+    \"endsAtIso\": \"${SLOT_END}\",
+    \"notes\": \"Paid 1-on-1 architecture review\",
+    \"hourlyRateCents\": 8000,
+    \"currency\": \"USD\"
+  }")
+
+PAID_SLOT_ID=$(echo "${SLOT_JSON}" | python3 -c "import sys,json; print(json.load(sys.stdin)['id'])")
+SLOT_PRICE_CENTS=$(echo "${SLOT_JSON}" | python3 -c "import sys,json; print(json.load(sys.stdin)['slotPriceCents'])")
+
+if [[ "${SLOT_PRICE_CENTS}" != "4000" ]]; then
+  echo "  -> FAIL: Expected pro-rated slotPriceCents=4000 ($40 for 30m @ $80/hr), got '${SLOT_PRICE_CENTS}'"
+  exit 1
+fi
+
+# 16f. Verify unpaid direct booking is rejected with HTTP 402
+FREE_BOOK_STATUS=$(curl -s -o /dev/null -w "%{http_code}" -X POST \
+  "${BASE_URL}/api/v1/courses/${PAID_COURSE_ID}/office-hours/${PAID_SLOT_ID}/book" \
+  -b "${STUD_COOKIES}" \
+  -H "Authorization: Bearer ${STUD_TOKEN}" \
+  -H "X-XSRF-TOKEN: ${STUD_XSRF}" \
+  -H "Content-Type: application/json" \
+  -d '{"agenda": "Bypass attempt"}')
+
+if [[ "${FREE_BOOK_STATUS}" != "402" ]]; then
+  echo "  -> FAIL: Expected 402 Payment Required for unpaid office hour booking, got ${FREE_BOOK_STATUS}"
+  exit 1
+fi
+
+# 16g. Student pays for the 1-on-1 Office Hour Slot via Google Pay & receives Live Room ID
+SLOT_ORDER_ID=$(curl -fsS -X POST "${BASE_URL}/api/v1/payments/checkout" \
+  -b "${STUD_COOKIES}" \
+  -H "Authorization: Bearer ${STUD_TOKEN}" \
+  -H "X-XSRF-TOKEN: ${STUD_XSRF}" \
+  -H "Content-Type: application/json" \
+  -d "{
+    \"itemType\": \"OFFICE_HOUR_SLOT\",
+    \"courseId\": \"${PAID_COURSE_ID}\",
+    \"slotId\": \"${PAID_SLOT_ID}\",
+    \"provider\": \"GOOGLE_PAY\",
+    \"agenda\": \"Reviewing Kubernetes ingress & mTLS\"
+  }" | python3 -c "import sys,json; print(json.load(sys.stdin)['orderId'])")
+
+SLOT_ROOM_ID=$(curl -fsS -X POST "${BASE_URL}/api/v1/payments/checkout/${SLOT_ORDER_ID}/sandbox-complete" \
+  -b "${STUD_COOKIES}" \
+  -H "Authorization: Bearer ${STUD_TOKEN}" \
+  -H "X-XSRF-TOKEN: ${STUD_XSRF}" \
+  | python3 -c "import sys,json; print(json.load(sys.stdin)['roomId'])")
+
+if [[ -z "${SLOT_ROOM_ID}" || "${SLOT_ROOM_ID}" == "null" ]]; then
+  echo "  -> FAIL: Expected non-empty roomId after paid office hour checkout"
+  exit 1
+fi
+echo "  -> OK: Paid 1-on-1 office hour booked & live room provisioned (${SLOT_ROOM_ID})"
+
+
+echo "=================================================="
+echo " ALL 16 SMOKE TEST STAGES PASSED!"
+echo "=================================================="
 

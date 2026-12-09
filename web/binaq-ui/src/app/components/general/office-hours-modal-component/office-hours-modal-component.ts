@@ -4,6 +4,7 @@ import { Component, EventEmitter, inject, Input, OnInit, Output, signal } from '
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { AuthStateService } from '../../binaq-utils/core/services/auth-state-service';
+import { PaymentCheckoutModalComponent } from '../payment-checkout-modal-component/payment-checkout-modal-component';
 
 export interface OfficeHourAppointmentDto {
   id: string;
@@ -27,10 +28,13 @@ export interface OfficeHourSlotDto {
   notes: string;
   isBooked: boolean;
   appointment: OfficeHourAppointmentDto | null;
+  hourlyRateCents: number;
+  slotPriceCents: number;
+  currency: string;
 }
 
 @Component({
-  imports: [CommonModule, FormsModule, RouterLink],
+  imports: [CommonModule, FormsModule, RouterLink, PaymentCheckoutModalComponent],
   selector: 'binaq-office-hours-modal-component',
   styleUrl: './office-hours-modal-component.css',
   templateUrl: './office-hours-modal-component.html',
@@ -47,10 +51,12 @@ export class OfficeHoursModalComponent implements OnInit {
   readonly creatingSlot = signal(false);
   readonly bookingSlotId = signal<string | null>(null);
   readonly bookingInProgress = signal(false);
+  readonly checkoutSlot = signal<OfficeHourSlotDto | null>(null);
   readonly errorMsg = signal('');
 
   startsAtLocal = '';
   durationMinutes = 30;
+  hourlyRateDollars = 0;
   slotNotes = '';
   bookingAgenda = '';
 
@@ -78,6 +84,7 @@ export class OfficeHoursModalComponent implements OnInit {
 
     const startDate = new Date(this.startsAtLocal);
     const endDate = new Date(startDate.getTime() + this.durationMinutes * 60_000);
+    const hourlyRateCents = Math.max(0, Math.round((Number(this.hourlyRateDollars) || 0) * 100));
 
     this.http
       .post<OfficeHourSlotDto>(
@@ -86,6 +93,8 @@ export class OfficeHoursModalComponent implements OnInit {
           startsAtIso: startDate.toISOString(),
           endsAtIso: endDate.toISOString(),
           notes: this.slotNotes.trim(),
+          hourlyRateCents,
+          currency: 'USD',
         },
       )
       .subscribe({
@@ -117,19 +126,24 @@ export class OfficeHoursModalComponent implements OnInit {
     this.errorMsg.set('');
   }
 
-  confirmBooking(slotId: string): void {
+  confirmBooking(slot: OfficeHourSlotDto): void {
+    if (slot.slotPriceCents > 0) {
+      this.checkoutSlot.set(slot);
+      return;
+    }
+
     this.bookingInProgress.set(true);
     this.errorMsg.set('');
 
     this.http
       .post<OfficeHourAppointmentDto>(
-        `/api/v1/courses/${encodeURIComponent(this.courseId)}/office-hours/${encodeURIComponent(slotId)}/book`,
+        `/api/v1/courses/${encodeURIComponent(this.courseId)}/office-hours/${encodeURIComponent(slot.id)}/book`,
         { agenda: this.bookingAgenda.trim() },
       )
       .subscribe({
         next: (appt) => {
           this.slots.update((list) =>
-            list.map((s) => (s.id === slotId ? { ...s, isBooked: true, appointment: appt } : s)),
+            list.map((s) => (s.id === slot.id ? { ...s, isBooked: true, appointment: appt } : s)),
           );
           this.bookingSlotId.set(null);
           this.bookingInProgress.set(false);
@@ -144,6 +158,12 @@ export class OfficeHoursModalComponent implements OnInit {
           this.loadSlots();
         },
       });
+  }
+
+  onSlotCheckoutCompleted(): void {
+    this.checkoutSlot.set(null);
+    this.bookingSlotId.set(null);
+    this.loadSlots();
   }
 
   cancelAppointment(appointmentId: string): void {

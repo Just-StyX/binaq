@@ -7,5 +7,11 @@ public record CourseDetailDto(
         String title,
         String description,
         String instructorId,
-        List<ModuleDto> modules
+        List<ModuleDto> modules,
+        String billingType,
+        String billingInterval,
+        long priceCents,
+        String currency,
+        boolean hasActiveAccess,
+        String accessExpiresAt
 ) {}

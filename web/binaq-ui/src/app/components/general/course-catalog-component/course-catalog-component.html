@@ -36,10 +36,24 @@
             class="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-6 shadow-2xs transition hover:border-indigo-300 hover:shadow-md"
           >
             <div>
-              <div class="mb-3 flex items-center justify-between text-xs">
+              <div class="mb-3 flex flex-wrap items-center justify-between gap-1.5 text-xs">
                 <span class="rounded-full bg-slate-100 px-2.5 py-0.5 font-semibold text-slate-700">
                   {{ course.moduleCount }} Modules &bull; {{ course.lessonCount }} Lessons
                 </span>
+
+                @if (course.priceCents > 0 && course.billingType !== 'FREE') {
+                  <span class="rounded-full bg-indigo-50 px-2.5 py-0.5 font-extrabold text-indigo-700">
+                    {{ course.priceCents / 100 | currency: course.currency || 'USD' }}
+                    @if (course.billingType === 'SUBSCRIPTION') {
+                      <span>/{{ formatInterval(course.billingInterval) }}</span>
+                    }
+                  </span>
+                } @else {
+                  <span class="rounded-full bg-emerald-50 px-2.5 py-0.5 font-bold text-emerald-700">
+                    Free
+                  </span>
+                }
+
                 <span
                   class="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-bold text-amber-700"
                 >
@@ -50,11 +64,6 @@
                       : 'New'
                   }}
                 </span>
-                @if (course.isEnrolled) {
-                  <span class="rounded-full bg-emerald-50 px-2.5 py-0.5 font-bold text-emerald-700">
-                    {{ course.completionPercentage | number: '1.0-0' }}% Done
-                  </span>
-                }
               </div>
 
               <h2 class="text-lg font-bold text-slate-900">{{ course.title }}</h2>
@@ -81,6 +90,15 @@
                 >
                   Continue Learning
                 </a>
+              } @else if (course.priceCents > 0 && course.billingType !== 'FREE') {
+                <button
+                  type="button"
+                  (click)="enroll(course)"
+                  class="rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-indigo-500"
+                >
+                  {{ course.billingType === 'SUBSCRIPTION' ? 'Subscribe' : 'Buy Course' }}
+                  ({{ course.priceCents / 100 | currency: course.currency || 'USD' }})
+                </button>
               } @else {
                 <button
                   type="button"
@@ -88,7 +106,7 @@
                   (click)="enroll(course)"
                   class="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-emerald-500 disabled:opacity-50"
                 >
-                  {{ enrollingId() === course.id ? 'Enrolling...' : 'Enroll Now' }}
+                  {{ enrollingId() === course.id ? 'Enrolling...' : 'Enroll Free' }}
                 </button>
               }
             </div>
@@ -106,4 +124,18 @@
       </div>
     }
   </main>
+
+  @if (checkoutCourse(); as cc) {
+    <binaq-payment-checkout-modal-component
+      [itemType]="cc.billingType === 'SUBSCRIPTION' ? 'COURSE_SUBSCRIPTION' : 'COURSE_ONE_TIME'"
+      [courseId]="cc.id"
+      [itemTitle]="cc.title"
+      [subtitle]="cc.billingType === 'SUBSCRIPTION' ? 'Recurring subscription access to all modules, live sessions & quizzes' : 'Full lifetime access to all course lessons, videos & certificates'"
+      [billingInterval]="cc.billingInterval"
+      [amountCents]="cc.priceCents"
+      [currency]="cc.currency"
+      (close)="checkoutCourse.set(null)"
+      (completed)="onCheckoutCompleted(cc)"
+    />
+  }
 </div>

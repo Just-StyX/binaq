@@ -17,7 +17,10 @@ export class CreateCourseModalComponent {
 
   title = '';
   description = '';
-  autoEnrollCreator = true;
+  billingType: 'FREE' | 'ONE_TIME' | 'SUBSCRIPTION' = 'FREE';
+  billingInterval: 'MONTHLY' | 'QUARTERLY' | 'SEMI_ANNUAL' | 'YEARLY' = 'MONTHLY';
+  priceDollars = 0;
+  currency = 'USD';
 
   readonly saving = signal(false);
   readonly errorMessage = signal<string | null>(null);
@@ -27,11 +30,20 @@ export class CreateCourseModalComponent {
     this.saving.set(true);
     this.errorMessage.set(null);
 
+    const priceCents =
+      this.billingType === 'FREE'
+        ? 0
+        : Math.max(0, Math.round((Number(this.priceDollars) || 0) * 100));
+
     this.http
       .post('/api/v1/courses', {
         title: this.title.trim(),
         description: this.description.trim(),
-        autoEnrollCreator: this.autoEnrollCreator,
+        autoEnrollCreator: true,
+        billingType: priceCents === 0 ? 'FREE' : this.billingType,
+        billingInterval: this.billingType === 'SUBSCRIPTION' ? this.billingInterval : '',
+        priceCents,
+        currency: this.currency,
       })
       .subscribe({
         next: () => {

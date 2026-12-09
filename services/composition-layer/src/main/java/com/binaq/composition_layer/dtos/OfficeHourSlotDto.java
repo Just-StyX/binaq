@@ -9,5 +9,8 @@ public record OfficeHourSlotDto(
         String endsAt,
         String notes,
         boolean isBooked,
-        OfficeHourAppointmentDto appointment
+        OfficeHourAppointmentDto appointment,
+        long hourlyRateCents,
+        long slotPriceCents,
+        String currency
 ) {}

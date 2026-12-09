@@ -3,28 +3,6 @@ import { HttpClient } from '@angular/common/http';
 import { Component, computed, EventEmitter, inject, Input, OnInit, Output, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 
-export interface LessonGradeDto {
-  lessonId: string;
-  lessonTitle: string;
-  contentType: string;
-  isCompleted: boolean;
-  quizScore: number | null;
-  watchTimeSeconds: number;
-}
-
-export interface StudentGradebookRowDto {
-  userId: string;
-  status: string;
-  completionPct: number;
-  completedLessons: number;
-  totalLessons: number;
-  averageQuizScore: number | null;
-  totalWatchTimeSeconds: number;
-  enrolledAt: string;
-  completedAt: string;
-  lessonGrades: LessonGradeDto[];
-}
-
 export interface CourseGradebookDto {
   courseId: string;
   courseTitle: string;
@@ -33,6 +11,41 @@ export interface CourseGradebookDto {
   averageQuizScore: number | null;
   students: StudentGradebookRowDto[];
 }
+
+export interface QuizAttemptSummary {
+  id: string;
+  scorePct: number;
+  status: string;
+  instructorFeedback: string;
+  submittedAt: string;
+}
+
+export interface LessonGradeDto {
+  lessonId: string;
+  lessonTitle: string;
+  contentType: string;
+  isCompleted: boolean;
+  quizScore: number | null;
+  watchTimeSeconds: number;
+  attempts: QuizAttemptSummary[];
+}
+
+export interface StudentGradebookRowDto {
+  userId: string;
+  studentName: string;
+  studentEmail: string;
+  status: string;
+  completionPct: number;
+  completedLessons: number;
+  totalLessons: number;
+  averageQuizScore: number | null;
+  totalQuizAttempts: number;
+  totalWatchTimeSeconds: number;
+  enrolledAt: string;
+  completedAt: string;
+  lessonGrades: LessonGradeDto[];
+}
+
 
 @Component({
   imports: [CommonModule, FormsModule],
@@ -57,7 +70,11 @@ export class CourseGradeBookModalComponent implements OnInit {
     const q = this.searchQuery.trim().toLowerCase();
     if (!q) return gb.students;
     return gb.students.filter(
-      (s) => s.userId.toLowerCase().includes(q) || s.status.toLowerCase().includes(q),
+      (s) =>
+        (s.studentName || '').toLowerCase().includes(q) ||
+        (s.studentEmail || '').toLowerCase().includes(q) ||
+        s.userId.toLowerCase().includes(q) ||
+        s.status.toLowerCase().includes(q),
     );
   });
 
@@ -89,21 +106,27 @@ export class CourseGradeBookModalComponent implements OnInit {
     if (!gb) return;
 
     const header = [
+      'Student Name',
+      'Email',
       'User ID',
       'Status',
       'Completion %',
       'Completed Lessons',
       'Total Lessons',
+      'Quiz Attempts',
       'Average Quiz Score %',
       'Watch Time (Seconds)',
       'Enrolled At',
     ];
     const rows = gb.students.map((s) => [
+      `"${(s.studentName || 'Learner').replace(/"/g, '""')}"`,
+      `"${(s.studentEmail || '').replace(/"/g, '""')}"`,
       s.userId,
       s.status,
       s.completionPct.toFixed(1),
       s.completedLessons,
       s.totalLessons,
+      s.totalQuizAttempts ?? 0,
       s.averageQuizScore !== null ? s.averageQuizScore.toFixed(1) : '',
       s.totalWatchTimeSeconds,
       s.enrolledAt,

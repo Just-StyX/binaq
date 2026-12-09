@@ -58,6 +58,190 @@ service LmsCoreService {
   rpc SubmitQuizAttempt (SubmitQuizAttemptRequest) returns (QuizAttemptItem);
   rpc ListQuizAttempts (ListQuizAttemptsRequest) returns (ListQuizAttemptsResponse);
   rpc GradeQuizAttempt (GradeQuizAttemptRequest) returns (QuizAttemptItem);
+
+  rpc CreateCheckoutOrder (CreateCheckoutOrderRequest) returns (CheckoutOrderItem);
+  rpc ConfirmPaymentOrder (ConfirmPaymentOrderRequest) returns (ConfirmPaymentResponse);
+  rpc RenewCourseSubscription (RenewSubscriptionRequest) returns (MutateResponse);
+}
+
+message CatalogCourseSummary {
+  string id = 1;
+  string title = 2;
+  string description = 3;
+  string instructor_id = 4;
+  int32 module_count = 5;
+  int32 lesson_count = 6;
+  bool is_enrolled = 7;
+  double completion_percentage = 8;
+  double average_rating = 9;
+  int32 review_count = 10;
+  string billing_type = 11;     // FREE, ONE_TIME, SUBSCRIPTION
+  string billing_interval = 12; // "", MONTHLY, QUARTERLY, SEMI_ANNUAL, YEARLY
+  int64 price_cents = 13;
+  string currency = 14;
+  string access_expires_at = 15;
+}
+
+message CourseResponse {
+  string id = 1;
+  string title = 2;
+  string description = 3;
+  string instructor_id = 4;
+  repeated Module modules = 5;
+  string billing_type = 6;
+  string billing_interval = 7;
+  int64 price_cents = 8;
+  string currency = 9;
+  bool has_active_access = 10;
+  string access_expires_at = 11;
+}
+
+message CreateCourseRequest {
+  binaq.common.v1.RequestContext ctx = 1;
+  string title = 2;
+  string description = 3;
+  bool auto_enroll_creator = 4;
+  string billing_type = 5;
+  string billing_interval = 6;
+  int64 price_cents = 7;
+  string currency = 8;
+  string creator_name = 9;
+  string creator_email = 10;
+}
+
+message UpdateCourseRequest {
+  binaq.common.v1.RequestContext ctx = 1;
+  string course_id = 2;
+  string title = 3;
+  string description = 4;
+  string billing_type = 5;
+  string billing_interval = 6;
+  int64 price_cents = 7;
+  string currency = 8;
+}
+
+message CreateOfficeHourSlotRequest {
+  binaq.common.v1.RequestContext ctx = 1;
+  string course_id = 2;
+  string instructor_name = 3;
+  string starts_at_iso = 4;
+  string ends_at_iso = 5;
+  string notes = 6;
+  int64 hourly_rate_cents = 7;
+  string currency = 8;
+}
+
+message OfficeHourSlotItem {
+  string id = 1;
+  string course_id = 2;
+  string instructor_id = 3;
+  string instructor_name = 4;
+  string starts_at = 5;
+  string ends_at = 6;
+  string notes = 7;
+  bool is_booked = 8;
+  optional OfficeHourAppointmentItem appointment = 9;
+  int64 hourly_rate_cents = 10;
+  int64 slot_price_cents = 11;
+  string currency = 12;
+}
+
+message CreateCheckoutOrderRequest {
+  binaq.common.v1.RequestContext ctx = 1;
+  string item_type = 2; // COURSE_ONE_TIME, COURSE_SUBSCRIPTION, OFFICE_HOUR_SLOT
+  string course_id = 3;
+  string slot_id = 4;
+  string student_name = 5;
+  string student_email = 6;
+  string provider = 7;  // STRIPE, PAYPAL, GOOGLE_PAY, APPLE_PAY
+  string agenda = 8;    // Optional agenda when booking an office hour slot
+}
+
+message CheckoutOrderItem {
+  string order_id = 1;
+  string item_type = 2;
+  string item_title = 3;
+  string billing_interval = 4;
+  int64 amount_cents = 5;
+  string currency = 6;
+  string provider = 7;
+  string status = 8;
+}
+
+message ConfirmPaymentOrderRequest {
+  string order_id = 1;
+  string provider = 2;
+  string provider_session_id = 3;
+  string provider_subscription_id = 4;
+}
+
+message ConfirmPaymentResponse {
+  bool success = 1;
+  string item_type = 2;
+  string course_id = 3;
+  string appointment_id = 4;
+  string room_id = 5;
+  string access_expires_at = 6;
+}
+
+message RenewSubscriptionRequest {
+  string provider = 1;
+  string provider_subscription_id = 2;
+}
+
+message SubmitQuizAttemptRequest {
+  binaq.common.v1.RequestContext ctx = 1;
+  string course_id = 2;
+  string lesson_id = 3;
+  string student_name = 4;
+  double score_pct = 5;
+  bool has_open_ended = 6;
+  repeated QuizAnswerEntry answers = 7;
+  string student_email = 8;
+}
+
+message EnrollUserRequest {
+  binaq.common.v1.RequestContext ctx = 1;
+  string course_id = 2;
+  string student_name = 3;
+  string student_email = 4;
+}
+
+message UpdateProgressRequest {
+  binaq.common.v1.RequestContext ctx = 1;
+  string course_id = 2;
+  string lesson_id = 3;
+  bool completed = 4;
+  optional double quiz_score = 5;
+  int32 watch_time_seconds = 6;
+  string student_name = 7;
+  string student_email = 8;
+}
+
+message LessonGradeItem {
+  string lesson_id = 1;
+  string lesson_title = 2;
+  string content_type = 3;
+  bool is_completed = 4;
+  optional double quiz_score = 5;
+  int32 watch_time_seconds = 6;
+  repeated QuizAttemptItem attempts = 7;
+}
+
+message StudentGradebookRow {
+  string user_id = 1;
+  string status = 2;
+  double completion_pct = 3;
+  int32 completed_lessons = 4;
+  int32 total_lessons = 5;
+  optional double average_quiz_score = 6;
+  int32 total_watch_time_seconds = 7;
+  string enrolled_at = 8;
+  string completed_at = 9;
+  repeated LessonGradeItem lesson_grades = 10;
+  string student_name = 11;
+  string student_email = 12;
+  int32 total_quiz_attempts = 13;
 }
 
 message QuizAnswerEntry {
@@ -84,15 +268,6 @@ message QuizAttemptItem {
   string graded_at = 11;
 }
 
-message SubmitQuizAttemptRequest {
-  binaq.common.v1.RequestContext ctx = 1;
-  string course_id = 2;
-  string lesson_id = 3;
-  string student_name = 4;
-  double score_pct = 5;
-  bool has_open_ended = 6;
-  repeated QuizAnswerEntry answers = 7;
-}
 
 message ListQuizAttemptsRequest {
   binaq.common.v1.RequestContext ctx = 1;
@@ -110,19 +285,6 @@ message GradeQuizAttemptRequest {
   double updated_score_pct = 3;
   string instructor_feedback = 4;
   repeated QuizAnswerEntry graded_answers = 5;
-}
-
-message CatalogCourseSummary {
-  string id = 1;
-  string title = 2;
-  string description = 3;
-  string instructor_id = 4;
-  int32 module_count = 5;
-  int32 lesson_count = 6;
-  bool is_enrolled = 7;
-  double completion_percentage = 8;
-  double average_rating = 9;
-  int32 review_count = 10;
 }
 
 message CourseReviewItem {
@@ -218,15 +380,6 @@ message UpdateBlogPostRequest {
   bool is_published = 12;
 }
 
-message CreateOfficeHourSlotRequest {
-  binaq.common.v1.RequestContext ctx = 1;
-  string course_id = 2;
-  string instructor_name = 3;
-  string starts_at_iso = 4;
-  string ends_at_iso = 5;
-  string notes = 6;
-}
-
 message OfficeHourAppointmentItem {
   string id = 1;
   string slot_id = 2;
@@ -237,18 +390,6 @@ message OfficeHourAppointmentItem {
   string room_id = 7;
   string status = 8;
   string booked_at = 9;
-}
-
-message OfficeHourSlotItem {
-  string id = 1;
-  string course_id = 2;
-  string instructor_id = 3;
-  string instructor_name = 4;
-  string starts_at = 5;
-  string ends_at = 6;
-  string notes = 7;
-  bool is_booked = 8;
-  optional OfficeHourAppointmentItem appointment = 9;
 }
 
 message ListOfficeHourSlotsRequest {
@@ -372,11 +513,6 @@ message ListPublishedCoursesResponse {
   repeated CatalogCourseSummary courses = 1;
 }
 
-message EnrollUserRequest {
-  binaq.common.v1.RequestContext ctx = 1;
-  string course_id = 2;
-}
-
 message EnrollUserResponse {
   string enrollment_id = 1;
   string status = 2;
@@ -414,14 +550,6 @@ message Module {
   repeated Lesson lessons = 4;
 }
 
-message CourseResponse {
-  string id = 1;
-  string title = 2;
-  string description = 3;
-  string instructor_id = 4;
-  repeated Module modules = 5;
-}
-
 message ListEnrollmentsRequest {
   binaq.common.v1.RequestContext ctx = 1;
   binaq.common.v1.Pagination pagination = 2;
@@ -440,40 +568,9 @@ message ListEnrollmentsResponse {
   int32 total_count = 2;
 }
 
-message UpdateProgressRequest {
-  binaq.common.v1.RequestContext ctx = 1;
-  string course_id = 2;
-  string lesson_id = 3;
-  bool completed = 4;
-  optional double quiz_score = 5;
-  int32 watch_time_seconds = 6;
-}
-
 message GetCourseGradebookRequest {
   binaq.common.v1.RequestContext ctx = 1;
   string course_id = 2;
-}
-
-message LessonGradeItem {
-  string lesson_id = 1;
-  string lesson_title = 2;
-  string content_type = 3;
-  bool is_completed = 4;
-  optional double quiz_score = 5;
-  int32 watch_time_seconds = 6;
-}
-
-message StudentGradebookRow {
-  string user_id = 1;
-  string status = 2;
-  double completion_pct = 3;
-  int32 completed_lessons = 4;
-  int32 total_lessons = 5;
-  optional double average_quiz_score = 6;
-  int32 total_watch_time_seconds = 7;
-  string enrolled_at = 8;
-  string completed_at = 9;
-  repeated LessonGradeItem lesson_grades = 10;
 }
 
 message CourseGradebookResponse {
@@ -488,13 +585,6 @@ message CourseGradebookResponse {
 message ProgressResponse {
   bool success = 1;
   double updated_course_percentage = 2;
-}
-
-message CreateCourseRequest {
-  binaq.common.v1.RequestContext ctx = 1;
-  string title = 2;
-  string description = 3;
-  bool auto_enroll_creator = 4;
 }
 
 message CreateCourseResponse {
@@ -519,13 +609,6 @@ message AddLessonResponse {
   string lesson_id = 2;
 }
 
-message UpdateCourseRequest {
-  binaq.common.v1.RequestContext ctx = 1;
-  string course_id = 2;
-  string title = 3;
-  string description = 4;
-}
-
 message UpdateModuleRequest {
   binaq.common.v1.RequestContext ctx = 1;
   string module_id = 2;
@@ -540,3 +623,4 @@ message DeleteEntityRequest {
 message MutateResponse {
   bool success = 1;
 }
+

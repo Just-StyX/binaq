@@ -12,6 +12,20 @@
             @if (c.description) {
               <p class="text-xs text-slate-500">{{ c.description }}</p>
             }
+            @if (c.billingType === 'SUBSCRIPTION' && c.accessExpiresAt && !auth.canAuthor()) {
+              <div
+                class="mt-1.5 inline-flex items-center gap-2 rounded-full bg-indigo-50 px-3 py-0.5 text-[11px] font-semibold text-indigo-700"
+              >
+                <span>Subscription active until {{ c.accessExpiresAt | date: 'mediumDate' }}</span>
+                <button
+                  type="button"
+                  (click)="showCourseCheckout.set(true)"
+                  class="font-bold underline hover:text-indigo-900"
+                >
+                  Extend
+                </button>
+              </div>
+            }
           </div>
         }
       </div>
@@ -80,29 +94,31 @@
       <aside class="space-y-4 lg:col-span-1">
         @for (mod of c.modules; track mod.id) {
           <div class="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xs">
-            <div class="flex items-center justify-between gap-2 border-b border-slate-100 bg-slate-50 px-3 py-2.5">
+            <div
+              class="flex items-center justify-between gap-2 border-b border-slate-100 bg-slate-50 px-3 py-2.5"
+            >
               <span class="truncate text-xs font-bold uppercase tracking-wide text-slate-700">
                 {{ mod.title }}
               </span>
               @if (auth.canAuthor()) {
                 <div class="flex shrink-0 items-center gap-1">
-                <button
-                  type="button"
-                  (click)="renameModule(mod)"
-                  title="Rename module"
-                  class="rounded px-1.5 py-0.5 text-[11px] font-semibold text-slate-500 hover:bg-slate-200"
-                >
-                  Edit
-                </button>
-                <button
-                  type="button"
-                  (click)="deleteModule(mod.id)"
-                  title="Delete module"
-                  class="rounded px-1.5 py-0.5 text-[11px] font-semibold text-rose-600 hover:bg-rose-100"
-                >
-                  &#10005;
-                </button>
-              </div>
+                  <button
+                    type="button"
+                    (click)="renameModule(mod)"
+                    title="Rename module"
+                    class="rounded px-1.5 py-0.5 text-[11px] font-semibold text-slate-500 hover:bg-slate-200"
+                  >
+                    Edit
+                  </button>
+                  <button
+                    type="button"
+                    (click)="deleteModule(mod.id)"
+                    title="Delete module"
+                    class="rounded px-1.5 py-0.5 text-[11px] font-semibold text-rose-600 hover:bg-rose-100"
+                  >
+                    &#10005;
+                  </button>
+                </div>
               }
             </div>
 
@@ -112,39 +128,51 @@
                   <button
                     type="button"
                     (click)="activeLesson.set(lesson)"
-                    [class]="activeLesson()?.id === lesson.id ? 'bg-indigo-50 text-indigo-700 font-semibold' : 'text-slate-700 hover:bg-slate-50'"
+                    [class]="
+                      activeLesson()?.id === lesson.id
+                        ? 'bg-indigo-50 text-indigo-700 font-semibold'
+                        : 'text-slate-700 hover:bg-slate-50'
+                    "
                     class="flex flex-1 items-center justify-between overflow-hidden px-3 py-3 text-left text-sm transition"
                   >
                     <span class="flex items-center gap-2 truncate">
                       <span
                         class="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-[10px] font-bold"
-                        [class]="lesson.isCompleted ? 'bg-emerald-600 text-white' : 'border border-slate-300 text-transparent'"
+                        [class]="
+                          lesson.isCompleted
+                            ? 'bg-emerald-600 text-white'
+                            : 'border border-slate-300 text-transparent'
+                        "
                       >
                         &#10003;
                       </span>
                       <span class="truncate">{{ lesson.title }}</span>
                     </span>
-                    <span class="ml-2 shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold text-slate-500">
+                    <span
+                      class="ml-2 shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold text-slate-500"
+                    >
                       {{ lesson.contentType }}
                     </span>
                   </button>
 
                   @if (auth.canAuthor()) {
                     <button
-                    type="button"
-                    (click)="deleteLesson(lesson.id)"
-                    title="Delete lesson"
-                    class="ml-1 rounded p-1 text-xs text-slate-400 hover:bg-rose-50 hover:text-rose-600"
-                  >
-                    &#10005;
-                  </button>
+                      type="button"
+                      (click)="deleteLesson(lesson.id)"
+                      title="Delete lesson"
+                      class="ml-1 rounded p-1 text-xs text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                    >
+                      &#10005;
+                    </button>
                   }
                 </li>
               }
             </ul>
           </div>
         } @empty {
-          <div class="rounded-xl border border-dashed border-slate-300 bg-white p-6 text-center text-xs text-slate-500">
+          <div
+            class="rounded-xl border border-dashed border-slate-300 bg-white p-6 text-center text-xs text-slate-500"
+          >
             No modules yet. Click <strong>+ Add Rich Lesson / Quiz</strong> above.
           </div>
         }
@@ -152,10 +180,44 @@
 
       <!-- Right Lesson Stage -->
       <section class="lg:col-span-3">
-        @if (activeLesson(); as lesson) {
+        @if (!c.hasActiveAccess && !auth.canAuthor()) {
+          <div class="rounded-2xl border border-indigo-200 bg-white p-8 text-center shadow-xs">
+            <span
+              class="rounded-full bg-indigo-50 px-3 py-1 text-xs font-bold uppercase text-indigo-700"
+            >
+              {{ c.billingType === 'SUBSCRIPTION' ? 'Subscription Required' : 'Premium Course' }}
+            </span>
+            <h2 class="mt-3 text-2xl font-extrabold text-slate-900">
+              {{
+                c.accessExpiresAt ? 'Your Subscription Has Expired' : 'Unlock Full Course Access'
+              }}
+            </h2>
+            <p class="mx-auto mt-2 max-w-lg text-sm text-slate-600">
+              Gain immediate access to all {{ c.modules.length }} modules, video streams,
+              downloadable code files, and verified completion certificates.
+            </p>
+            <p class="mt-4 text-3xl font-extrabold text-indigo-600">
+              {{ c.priceCents / 100 | currency: c.currency || 'USD' }}
+              @if (c.billingType === 'SUBSCRIPTION') {
+                <span class="text-sm font-semibold text-slate-500"
+                  >/ {{ c.billingInterval.toLowerCase() }}</span
+                >
+              }
+            </p>
+            <button
+              type="button"
+              (click)="showCourseCheckout.set(true)"
+              class="mt-6 rounded-xl bg-indigo-600 px-6 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-indigo-500"
+            >
+              {{ c.accessExpiresAt ? 'Renew Subscription Now' : 'Enroll & Unlock Now' }}
+            </button>
+          </div>
+        } @else if (activeLesson(); as lesson) {
           <div class="space-y-6 rounded-2xl border border-slate-200 bg-white p-6 shadow-2xs">
             @if (completionPct() >= 100) {
-              <div class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3">
+              <div
+                class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3"
+              >
                 <div>
                   <p class="text-xs font-bold text-emerald-900">
                     Course Completed! Your official certificate is ready.
@@ -174,15 +236,21 @@
                 </button>
               </div>
             } @else {
-              <div class="flex items-center justify-between rounded-lg bg-slate-50 px-3.5 py-2 text-xs text-slate-600">
+              <div
+                class="flex items-center justify-between rounded-lg bg-slate-50 px-3.5 py-2 text-xs text-slate-600"
+              >
                 <span>Course Progress</span>
                 <span class="font-bold text-indigo-600">{{ completionPct() }}% Completed</span>
               </div>
             }
 
-            <div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
+            <div
+              class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4"
+            >
               <div>
-                <span class="rounded-full bg-indigo-50 px-2.5 py-0.5 text-[11px] font-bold text-indigo-700">
+                <span
+                  class="rounded-full bg-indigo-50 px-2.5 py-0.5 text-[11px] font-bold text-indigo-700"
+                >
                   {{ lesson.contentType }}
                 </span>
                 <h2 class="mt-1 text-2xl font-bold text-slate-900">{{ lesson.title }}</h2>
@@ -193,9 +261,11 @@
                   type="button"
                   [disabled]="updatingProgress()"
                   (click)="toggleLessonComplete(lesson)"
-                  [class]="lesson.isCompleted
-                    ? 'bg-emerald-600 text-white hover:bg-emerald-500'
-                    : 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-50'"
+                  [class]="
+                    lesson.isCompleted
+                      ? 'bg-emerald-600 text-white hover:bg-emerald-500'
+                      : 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                  "
                   class="rounded-lg px-4 py-2 text-xs font-semibold transition disabled:opacity-50"
                 >
                   {{ lesson.isCompleted ? '✓ Completed' : 'Mark Lesson Completed' }}
@@ -226,39 +296,44 @@
 
             @if (lesson.quizQuestions && lesson.quizQuestions.length > 0) {
               <binaq-quiz-player-component
+                [courseId]="courseId"
+                [lessonId]="lesson.id"
                 [questions]="lesson.quizQuestions"
                 [lastScore]="lesson.quizScore"
                 (scoreSubmitted)="onQuizSubmitted(lesson, $event)"
               />
             }
 
-            <binaq-lesson-discussion-component
-              [courseId]="courseId"
-              [lessonId]="lesson.id"
-            />
+            <binaq-lesson-discussion-component [courseId]="courseId" [lessonId]="lesson.id" />
             <binaq-course-reviews-component [courseId]="courseId" />
           </div>
         } @else {
-          <div class="flex h-80 flex-col items-center justify-center rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center">
+          <div
+            class="flex h-80 flex-col items-center justify-center rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center"
+          >
             <p class="text-base font-semibold text-slate-700">Select a lesson from the syllabus</p>
             <p class="mt-1 text-xs text-slate-500">
-              Or click "+ Add Rich Lesson / Quiz" to create notes, math equations, videos, and quizzes.
+              Or click "+ Add Rich Lesson / Quiz" to create notes, math equations, videos, and
+              quizzes.
             </p>
           </div>
         }
       </section>
-
     </main>
   }
 
   <!-- Edit Course Modal -->
-  @if (showEditCourse()) {
-    <div class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs">
+    @if (showEditCourse()) {
+    <div
+      class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs"
+    >
       <div class="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-xl">
         <h2 class="mb-4 text-lg font-bold text-slate-900">Edit Course Details</h2>
         <form (ngSubmit)="saveCourseEdit()" class="space-y-4">
           <div>
-            <label class="mb-1 block text-xs font-semibold uppercase text-slate-600">Course Title *</label>
+            <label class="mb-1 block text-xs font-semibold uppercase text-slate-600"
+              >Course Title *</label
+            >
             <input
               type="text"
               name="editCourseTitle"
@@ -267,8 +342,11 @@
               class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
             />
           </div>
+
           <div>
-            <label class="mb-1 block text-xs font-semibold uppercase text-slate-600">Description</label>
+            <label class="mb-1 block text-xs font-semibold uppercase text-slate-600"
+              >Description</label
+            >
             <textarea
               name="editCourseDesc"
               [(ngModel)]="editCourseDescription"
@@ -276,6 +354,74 @@
               class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
             ></textarea>
           </div>
+
+          <!-- Pricing & Subscription Plan -->
+          <div class="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5">
+            <label class="block text-xs font-bold uppercase tracking-wide text-slate-700">
+              Enrollment Pricing Model
+            </label>
+
+            <div class="grid grid-cols-3 gap-1.5 rounded-lg border border-slate-200 bg-white p-1 text-xs font-bold">
+              <button
+                type="button"
+                (click)="editCourseBillingType = 'FREE'; editCoursePriceDollars = 0"
+                [class]="editCourseBillingType === 'FREE' ? 'bg-emerald-600 text-white' : 'text-slate-600 hover:bg-slate-50'"
+                class="rounded-md py-1.5 transition"
+              >
+                Free
+              </button>
+              <button
+                type="button"
+                (click)="editCourseBillingType = 'ONE_TIME'"
+                [class]="editCourseBillingType === 'ONE_TIME' ? 'bg-indigo-600 text-white' : 'text-slate-600 hover:bg-slate-50'"
+                class="rounded-md py-1.5 transition"
+              >
+                One-Time
+              </button>
+              <button
+                type="button"
+                (click)="editCourseBillingType = 'SUBSCRIPTION'"
+                [class]="editCourseBillingType === 'SUBSCRIPTION' ? 'bg-indigo-600 text-white' : 'text-slate-600 hover:bg-slate-50'"
+                class="rounded-md py-1.5 transition"
+              >
+                Subscription
+              </button>
+            </div>
+
+            @if (editCourseBillingType !== 'FREE') {
+              <div class="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label class="block text-[11px] font-semibold text-slate-700">Price (USD)</label>
+                  <input
+                    type="number"
+                    name="editCoursePriceDollars"
+                    [(ngModel)]="editCoursePriceDollars"
+                    min="1"
+                    step="0.01"
+                    required
+                    class="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-semibold"
+                  />
+                </div>
+
+                @if (editCourseBillingType === 'SUBSCRIPTION') {
+                  <div>
+                    <label class="block text-[11px] font-semibold text-slate-700">Billing Cycle</label>
+                    <select
+                      name="editCourseBillingInterval"
+                      [(ngModel)]="editCourseBillingInterval"
+                      class="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold"
+                    >
+                      <option value="MONTHLY">Monthly (30 days)</option>
+                      <option value="QUARTERLY">Quarterly (3 mos)</option>
+                      <option value="SEMI_ANNUAL">6 Months</option>
+                      <option value="YEARLY">Yearly (365 days)</option>
+                    </select>
+                  </div>
+                }
+              </div>
+            }
+          </div>
+
           <div class="flex justify-end gap-3 pt-2">
             <button
               type="button"
@@ -286,9 +432,10 @@
             </button>
             <button
               type="submit"
-              class="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-500"
+              [disabled]="!editCourseTitle.trim() || (editCourseBillingType !== 'FREE' && editCoursePriceDollars <= 0)"
+              class="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-500 disabled:opacity-50"
             >
-              {{ saving() ? 'Saving...' : (editingLessonId() ? 'Save Lesson Changes' : 'Publish Lesson') }}
+              Save Changes
             </button>
           </div>
         </form>
@@ -296,15 +443,28 @@
     </div>
   }
 
-    <!-- Add Rich Lesson & Quiz Modal -->
+
+  <!-- Add Rich Lesson & Quiz Modal -->
   @if (showAddLesson()) {
-    <div class="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-900/60 p-4 backdrop-blur-xs">
-      <div class="my-8 max-h-[90vh] w-full max-w-4xl overflow-y-auto rounded-2xl border border-slate-200 bg-white p-6 shadow-xl">
+    <div
+      class="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-900/60 p-4 backdrop-blur-xs"
+    >
+      <div
+        class="my-8 max-h-[90vh] w-full max-w-4xl overflow-y-auto rounded-2xl border border-slate-200 bg-white p-6 shadow-xl"
+      >
         <div class="mb-4 flex items-center justify-between border-b border-slate-100 pb-3">
           <h2 class="text-lg font-bold text-slate-900">
-            {{ editingLessonId() ? 'Edit Lesson & Interactive Quiz' : 'Add Rich Lesson & Interactive Quiz' }}
+            {{
+              editingLessonId()
+                ? 'Edit Lesson & Interactive Quiz'
+                : 'Add Rich Lesson & Interactive Quiz'
+            }}
           </h2>
-          <button type="button" (click)="showAddLesson.set(false)" class="text-slate-400 hover:text-slate-600">
+          <button
+            type="button"
+            (click)="showAddLesson.set(false)"
+            class="text-slate-400 hover:text-slate-600"
+          >
             &#10005;
           </button>
         </div>
@@ -312,7 +472,9 @@
         <form (ngSubmit)="saveLesson()" class="space-y-4">
           <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
-              <label class="mb-1 block text-xs font-semibold uppercase text-slate-600">Module Title</label>
+              <label class="mb-1 block text-xs font-semibold uppercase text-slate-600"
+                >Module Title</label
+              >
               <input
                 type="text"
                 name="moduleTitle"
@@ -321,7 +483,9 @@
               />
             </div>
             <div>
-              <label class="mb-1 block text-xs font-semibold uppercase text-slate-600">Lesson Title *</label>
+              <label class="mb-1 block text-xs font-semibold uppercase text-slate-600"
+                >Lesson Title *</label
+              >
               <input
                 type="text"
                 name="lessonTitle"
@@ -345,7 +509,9 @@
               ></textarea>
             </div>
             <div class="rounded-lg border border-slate-200 bg-slate-50 p-3">
-              <span class="mb-2 block text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              <span
+                class="mb-2 block text-[10px] font-bold uppercase tracking-wider text-slate-400"
+              >
                 Live Math &amp; Markdown Preview
               </span>
               <div class="max-h-52 overflow-y-auto">
@@ -357,7 +523,9 @@
             </div>
           </div>
 
-          <div class="grid grid-cols-1 gap-4 rounded-xl border border-slate-200 bg-slate-50 p-4 sm:grid-cols-2">
+          <div
+            class="grid grid-cols-1 gap-4 rounded-xl border border-slate-200 bg-slate-50 p-4 sm:grid-cols-2"
+          >
             <div>
               <label class="mb-1 block text-xs font-semibold text-slate-700">
                 Optional Lesson Video (.mp4 -> HLS)
@@ -390,7 +558,9 @@
               </p>
               <div class="mt-2 flex flex-wrap gap-1.5">
                 @for (att of uploadedAttachments(); track att.url) {
-                  <span class="inline-flex items-center gap-1.5 rounded-md bg-white px-2 py-0.5 text-[11px] font-medium text-slate-700 ring-1 ring-slate-200">
+                  <span
+                    class="inline-flex items-center gap-1.5 rounded-md bg-white px-2 py-0.5 text-[11px] font-medium text-slate-700 ring-1 ring-slate-200"
+                  >
                     <span class="max-w-35 truncate">{{ att.name }}</span>
                     <button
                       type="button"
@@ -444,8 +614,22 @@
 }
 
 @if (showOfficeHours()) {
-  <binaq-office-hours-modal-component
-    [courseId]="courseId"
-    (close)="showOfficeHours.set(false)"
+  <binaq-office-hours-modal-component [courseId]="courseId" (close)="showOfficeHours.set(false)" />
+}
+
+@if (showCourseCheckout() && course(); as c) {
+  <binaq-payment-checkout-modal-component
+    [itemType]="c.billingType === 'SUBSCRIPTION' ? 'COURSE_SUBSCRIPTION' : 'COURSE_ONE_TIME'"
+    [courseId]="c.id"
+    [itemTitle]="c.title"
+    [subtitle]="c.billingType === 'SUBSCRIPTION'
+      ? 'Subscription access to all lessons, live sessions & quizzes'
+      : 'Full lifetime access to all course lessons, videos & certificates'"
+    [billingInterval]="c.billingInterval"
+    [amountCents]="c.priceCents"
+    [currency]="c.currency"
+    (close)="showCourseCheckout.set(false)"
+    (completed)="showCourseCheckout.set(false); loadCourse()"
   />
 }
+
