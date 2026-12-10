@@ -34,7 +34,11 @@ jobs:
         with:
           distribution: temurin
           java-version: '25'
-          cache: gradle
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.4.0'
 
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@v3
@@ -48,11 +52,7 @@ jobs:
         run: |
           SHA_TAG="${GITHUB_SHA::7}"
           FULL_IMAGE="${REGISTRY}/${OWNER}/${{ matrix.image }}"
-          ./gradlew bootBuildImage \
-            --imageName="${FULL_IMAGE}:latest" \
-            --publishImage \
-            -PdockerRegistryUsername="${{ github.actor }}" \
-            -PdockerRegistryPassword="${{ secrets.GITHUB_TOKEN }}" || true
+          gradle bootBuildImage --imageName="${FULL_IMAGE}:latest"
           docker tag "${FULL_IMAGE}:latest" "${FULL_IMAGE}:${SHA_TAG}"
           docker push "${FULL_IMAGE}:latest"
           docker push "${FULL_IMAGE}:${SHA_TAG}"

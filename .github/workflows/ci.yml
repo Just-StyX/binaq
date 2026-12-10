@@ -18,7 +18,11 @@ jobs:
         with:
           distribution: temurin
           java-version: '25'
-          cache: gradle
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.4.0'
 
       - name: Set up Go 1.27
         uses: actions/setup-go@v5
@@ -31,8 +35,8 @@ jobs:
 
       - name: Run Java Unit Tests
         run: |
-          (cd services/edge-gateway && ./gradlew test)
-          (cd services/composition-layer && ./gradlew test)
+          (cd services/edge-gateway && gradle test)
+          (cd services/composition-layer && gradle test)
 
       - name: Run Go Unit Tests
         working-directory: services/media-server-service
@@ -56,12 +60,16 @@ jobs:
         with:
           distribution: temurin
           java-version: '25'
-          cache: gradle
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.4.0'
 
       - name: Build Spring Boot Container Images
         run: |
-          (cd services/edge-gateway && ./gradlew bootBuildImage --imageName=binaq/edge-gateway:latest)
-          (cd services/composition-layer && ./gradlew bootBuildImage --imageName=binaq/composition-layer:latest)
+          (cd services/edge-gateway && gradle bootBuildImage --imageName=binaq/edge-gateway:latest)
+          (cd services/composition-layer && gradle bootBuildImage --imageName=binaq/composition-layer:latest)
 
       - name: Start Infrastructure & Seed Vault/DB
         run: |
