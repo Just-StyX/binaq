@@ -13,6 +13,7 @@ export interface SignalMessage {
     | 'chat'
     | 'peers'
     | 'peer-left'
+    | 'ice-config'
     | 'error'
     | 'mute-peer'
     | 'force-mute'
@@ -26,6 +27,7 @@ export interface SignalMessage {
   text?: string;
   timestamp?: string;
   participants?: Record<string, string>;
+  iceServers?: RTCIceServer[];
   sdp?: RTCSessionDescriptionInit;
   candidate?: RTCIceCandidateInit;
 }
@@ -135,9 +137,6 @@ export class LiveClassroomComponent implements OnInit, OnDestroy {
   private async connectToRoom(): Promise<void> {
     this.pc = new RTCPeerConnection({ iceServers: [] });
 
-    this.pc.addTransceiver('video', { direction: 'recvonly' });
-    this.pc.addTransceiver('audio', { direction: 'recvonly' });
-
     this.pc.onicecandidate = (event) => {
       if (event.candidate) {
         this.sendSignal({ type: 'candidate', candidate: event.candidate.toJSON() });
@@ -153,8 +152,30 @@ export class LiveClassroomComponent implements OnInit, OnDestroy {
       }
     };
 
+    let initialOfferSent = false;
+    const sendInitialOffer = async () => {
+      if (initialOfferSent || !this.pc || !this.ws || this.ws.readyState !== WebSocket.OPEN) {
+        return;
+      }
+      initialOfferSent = true;
+      try {
+        this.makingOffer = true;
+        const offer = await this.pc.createOffer();
+        await this.pc.setLocalDescription(offer);
+        this.sendSignal({ type: 'offer', sdp: offer });
+      } finally {
+        this.makingOffer = false;
+      }
+    };
+
     this.pc.onnegotiationneeded = async () => {
-      if (!this.pc || !this.ws || this.ws.readyState !== WebSocket.OPEN || this.makingOffer) {
+      if (
+        !initialOfferSent ||
+        !this.pc ||
+        !this.ws ||
+        this.ws.readyState !== WebSocket.OPEN ||
+        this.makingOffer
+      ) {
         return;
       }
       try {
@@ -166,6 +187,9 @@ export class LiveClassroomComponent implements OnInit, OnDestroy {
         this.makingOffer = false;
       }
     };
+
+    this.pc.addTransceiver('video', { direction: 'recvonly' });
+    this.pc.addTransceiver('audio', { direction: 'recvonly' });
 
     this.pc.ontrack = (event) => {
       if (event.track.kind !== 'video') {
@@ -200,13 +224,10 @@ export class LiveClassroomComponent implements OnInit, OnDestroy {
     const wsUrl = `${proto}//${window.location.host}/ws/live?session_id=${encodeURIComponent(this.sessionId)}`;
     this.ws = new WebSocket(wsUrl);
 
-    this.ws.onopen = async () => {
+    this.ws.onopen = () => {
       this.connected.set(true);
-      if (this.pc) {
-        const offer = await this.pc.createOffer();
-        await this.pc.setLocalDescription(offer);
-        this.sendSignal({ type: 'offer', sdp: offer });
-      }
+      // Fallback if server doesn't emit ice-config within 600ms
+      setTimeout(() => void sendInitialOffer(), 600);
     };
 
     this.ws.onclose = () => this.connected.set(false);
@@ -214,7 +235,10 @@ export class LiveClassroomComponent implements OnInit, OnDestroy {
     this.ws.onmessage = async (event) => {
       const msg: SignalMessage = JSON.parse(event.data);
 
-      if (msg.type === 'offer' && msg.sdp && this.pc) {
+      if (msg.type === 'ice-config' && msg.iceServers && this.pc) {
+        this.pc.setConfiguration({ iceServers: msg.iceServers });
+        await sendInitialOffer();
+      } else if (msg.type === 'offer' && msg.sdp && this.pc) {
         await this.pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
         const answer = await this.pc.createAnswer();
         await this.pc.setLocalDescription(answer);
@@ -272,6 +296,7 @@ export class LiveClassroomComponent implements OnInit, OnDestroy {
       }
     };
   }
+
   async toggleCamera(): Promise<void> {
     if (!this.pc) return;
     const localId = this.auth.userId() || 'local-me';

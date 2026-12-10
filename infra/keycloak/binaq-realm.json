@@ -797,15 +797,13 @@
       "clientAuthenticatorType": "client-secret",
       "secret": "1C5j24bIJkN1CnihmV7oUWnutBau6WsPEoZcfREfvXuaITnU67epkNzsM53B8t29573KpCyb9Ni21t3ibHYC7J",
       "redirectUris": [
-        "http://binaq.org",
-        "http://localhost:8080",
-        "http://localhost/login/oauth2/code/keycloak",
-        "http://localhost/*",
-        "http://localhost:4200",
         "https://binaq.org",
         "https://binaq.org*",
         "https://binaq.org",
-        "http://localhost/*"
+        "http://localhost:8080",
+        "http://localhost/login/oauth2/code/keycloak",
+        "http://localhost/*",
+        "http://localhost:4200"
       ],
       "webOrigins": ["*"],
       "notBefore": 0,

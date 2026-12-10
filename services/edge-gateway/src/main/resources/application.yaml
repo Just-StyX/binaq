@@ -123,7 +123,7 @@ binaq:
     cors:
       allowed-origins:
         - "http://localhost:8080"
-        - "https://adesua.io"
+        - "https://binaq.org"
         - "http://localhost:4200"
       allowed-methods:
         - GET
