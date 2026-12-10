@@ -276,9 +276,7 @@ services:
       RABBITMQ_HOST: rabbitmq
       KC_ISSUER_URI: https://${DOMAIN}/auth/realms/binaq
       KC_JWK_SET_URI: http://keycloak:8080/auth/realms/binaq/protocol/openid-connect/certs
-      OTEL_SDK_DISABLED: "true"
-      MANAGEMENT_TRACING_ENABLED: "false"
-      MANAGEMENT_OTLP_METRICS_EXPORT_ENABLED: "false"
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
       CODE_RUNNER_GRPC_TARGET: static://code-runner:50055
       PUBLIC_BASE_URL: https://${DOMAIN}
     deploy:
@@ -297,6 +295,8 @@ services:
       media-server:
         condition: service_started
       vault:
+        condition: service_started
+      otel-collector:
         condition: service_started
 
   edge-gateway:
@@ -317,9 +317,7 @@ services:
       redis-host: redis
       redis-port: 6379
       redis-secret: ${REDIS_PASSWORD}
-      OTEL_SDK_DISABLED: "true"
-      MANAGEMENT_TRACING_ENABLED: "false"
-      MANAGEMENT_OTLP_METRICS_EXPORT_ENABLED: "false"
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
     networks:
       - binaq-internal
     depends_on:
@@ -328,6 +326,62 @@ services:
       - redis
       - keycloak
       - vault
+      - otel-collector
+
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.114.0
+    container_name: binaq-otel-collector
+    restart: unless-stopped
+    volumes:
+      - ../observability/otel-collector.yaml:/etc/otelcol-contrib/config.yaml:ro
+    networks:
+      - binaq-internal
+    mem_limit: 256m
+
+  tempo:
+    image: grafana/tempo:2.6.1
+    container_name: binaq-tempo
+    restart: unless-stopped
+    command: ["-config.file=/etc/tempo.yaml"]
+    volumes:
+      - ../observability/tempo.yaml:/etc/tempo.yaml:ro
+      - tempo_data:/tmp/tempo
+    networks:
+      - binaq-internal
+    mem_limit: 384m
+
+  prometheus:
+    image: prom/prometheus:v3.0.1
+    container_name: binaq-prometheus
+    restart: unless-stopped
+    volumes:
+      - ../observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    networks:
+      - binaq-internal
+    mem_limit: 384m
+
+  grafana:
+    image: grafana/grafana:11.3.0
+    container_name: binaq-grafana
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD}
+      GF_SERVER_ROOT_URL: https://${DOMAIN}/grafana/
+      GF_SERVER_SERVE_FROM_SUB_PATH: "true"
+    volumes:
+      - ../observability/grafana-datasources.yaml:/etc/grafana/provisioning/datasources/datasources.yaml:ro
+      - ../observability/grafana-dashboards.yaml:/etc/grafana/provisioning/dashboards/dashboards.yaml:ro
+      - ../observability/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana_data:/var/lib/grafana
+    networks:
+      - binaq-internal
+    depends_on:
+      - prometheus
+      - tempo
+    mem_limit: 384m
+
 
 volumes:
   caddy_data:
@@ -339,6 +393,9 @@ volumes:
   rabbitmq_data:
   vault_data:
   angular_static:
+  tempo_data:
+  prometheus_data:
+  grafana_data:
 
 networks:
   binaq-internal:

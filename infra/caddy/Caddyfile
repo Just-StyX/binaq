@@ -10,7 +10,12 @@ www.{$DOMAIN} {
         X-Frame-Options "SAMEORIGIN"
         Referrer-Policy "strict-origin-when-cross-origin"
     }
-    reverse_proxy nginx:80
+    handle /grafana* {
+        reverse_proxy grafana:3000
+    }
+    handle {
+        reverse_proxy nginx:80
+    }
 }
 
 turn.{$DOMAIN} {
