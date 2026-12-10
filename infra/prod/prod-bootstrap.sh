@@ -22,12 +22,15 @@ echo "[1/5] Starting PostgreSQL, Redis, RabbitMQ, and Vault..."
 docker compose -f "${COMPOSE_FILE}" --env-file "${ENV_FILE}" up -d postgres redis rabbitmq vault
 
 echo "Waiting for Vault HTTP endpoint..."
-until docker exec -e VAULT_ADDR="http://127.0.0.1:8200" binaq-vault vault status > /dev/null 2>&1 || [[ $? -eq 2 ]]; do
+while true; do
+  rc=0
+  docker exec -e VAULT_ADDR="http://127.0.0.1:8200" binaq-vault vault status > /dev/null 2>&1 || rc=$?
+  [[ $rc -eq 0 || $rc -eq 2 ]] && break
   sleep 1
 done
 
 # 2. Initialize & unseal Vault on first run (status exit code 2 = sealed)
-INIT_STATUS=$(docker exec -e VAULT_ADDR="http://127.0.0.1:8200" binaq-vault vault status -format=json | python3 -c "import sys,json; d=json.load(sys.stdin); print(f\"{d['initialized']}|{d['sealed']}\")")
+INIT_STATUS=$(docker exec -e VAULT_ADDR="http://127.0.0.1:8200" binaq-vault sh -c "vault status -format=json || true" | python3 -c "import sys,json; d=json.load(sys.stdin); print(f\"{d['initialized']}|{d['sealed']}\")")
 
 if [[ "${INIT_STATUS}" == "False|True" ]]; then
   echo "[2/5] Initializing persistent Vault for the first time..."

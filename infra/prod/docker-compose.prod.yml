@@ -23,7 +23,7 @@ services:
       - "443:443"
       - "443:443/udp"
     volumes:
-      - ./infra/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ../caddy/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
       - caddy_config:/config
     networks:
@@ -36,7 +36,7 @@ services:
     container_name: binaq-nginx
     restart: unless-stopped
     volumes:
-      - ./infra/prod/nginx.prod.conf:/etc/nginx/nginx.conf:ro
+      - ./nginx.prod.conf:/etc/nginx/nginx.conf:ro
       - angular_static:/var/www/angular:ro
     networks:
       - binaq-internal
@@ -50,19 +50,47 @@ services:
       keycloak:
         condition: service_started
 
+  coturn-cert-sync:
+    image: alpine:3.20
+    container_name: binaq-coturn-cert-sync
+    environment:
+      DOMAIN: ${DOMAIN}
+    volumes:
+      - caddy_data:/caddy_data:ro
+      - coturn_certs:/coturn_certs
+    command:
+      - sh
+      - -c
+      - |
+        CERT_SRC="/caddy_data/caddy/certificates/acme-v02.api.letsencrypt.org-directory/turn.$${DOMAIN}/turn.$${DOMAIN}.crt"
+        KEY_SRC="/caddy_data/caddy/certificates/acme-v02.api.letsencrypt.org-directory/turn.$${DOMAIN}/turn.$${DOMAIN}.key"
+        while [ ! -f "$$CERT_SRC" ] || [ ! -f "$$KEY_SRC" ]; do
+          echo "Waiting for Caddy TLS cert for turn.$${DOMAIN}..."
+          sleep 2
+        done
+        cp "$$CERT_SRC" /coturn_certs/turn.crt
+        cp "$$KEY_SRC" /coturn_certs/turn.key
+        chmod 644 /coturn_certs/turn.crt /coturn_certs/turn.key
+        echo "TURN TLS certificates copied with 0644 permissions."
+    depends_on:
+      - caddy
+
   coturn:
     image: coturn/coturn:4.6.2
     container_name: binaq-coturn
     restart: unless-stopped
     network_mode: host
     volumes:
-      - ./infra/coturn/turnserver.conf:/etc/coturn/turnserver.conf:ro
-      - caddy_data:/certs:ro
+      - ../coturn/turnserver.conf:/etc/coturn/turnserver.conf:ro
+      - coturn_certs:/etc/coturn/certs:ro
     command:
       - "-c"
       - "/etc/coturn/turnserver.conf"
       - "--static-auth-secret=${TURN_AUTH_SECRET}"
       - "--external-ip=${PUBLIC_SERVER_IP}"
+    depends_on:
+      coturn-cert-sync:
+        condition: service_completed_successfully
 
   postgres:
     image: pgvector/pgvector:pg17
@@ -73,7 +101,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
     volumes:
       - postgres_data:/var/lib/postgresql/data
-      - ./infra/postgres/init-databases.sql:/docker-entrypoint-initdb.d/init-databases.sql:ro
+      - ../postgres/init-databases.sql:/docker-entrypoint-initdb.d/init-databases.sql:ro
     networks:
       - binaq-internal
 
@@ -105,11 +133,11 @@ services:
     restart: unless-stopped
     cap_add:
       - IPC_LOCK
-    command: server -config=/vault/config/vault.prod.hcl
+    command: server -config=/vault/custom/vault.prod.hcl
     environment:
       VAULT_ADDR: http://127.0.0.1:8200
     volumes:
-      - ./infra/vault/vault.prod.hcl:/vault/config/vault.prod.hcl:ro
+      - ../vault/vault.prod.hcl:/vault/custom/vault.prod.hcl:ro
       - vault_data:/vault/file
     networks:
       - binaq-internal
@@ -118,7 +146,7 @@ services:
     image: quay.io/keycloak/keycloak:26.8.2
     container_name: binaq-keycloak
     restart: unless-stopped
-    command: start --http-relative-path=/auth --import-realm
+    command: start --http-enabled=true --http-relative-path=/auth --import-realm
     environment:
       KC_DB: postgres
       KC_DB_URL: jdbc:postgresql://postgres:5432/binaq_keycloak
@@ -131,8 +159,8 @@ services:
       KC_HOSTNAME_STRICT: "false"
       KC_PROXY_HEADERS: xforwarded
     volumes:
-      - ./infra/keycloak/binaq-realm.json:/opt/keycloak/data/import/realm-export.json:ro
-      - ./infra/keycloak/themes:/opt/keycloak/themes:ro
+      - ../keycloak/binaq-realm.json:/opt/keycloak/data/import/realm-export.json:ro
+      - ../keycloak/themes:/opt/keycloak/themes:ro
     networks:
       - binaq-internal
     depends_on:
@@ -248,7 +276,9 @@ services:
       RABBITMQ_HOST: rabbitmq
       KC_ISSUER_URI: https://${DOMAIN}/auth/realms/binaq
       KC_JWK_SET_URI: http://keycloak:8080/auth/realms/binaq/protocol/openid-connect/certs
-      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      OTEL_SDK_DISABLED: "true"
+      MANAGEMENT_TRACING_ENABLED: "false"
+      MANAGEMENT_OTLP_METRICS_EXPORT_ENABLED: "false"
       CODE_RUNNER_GRPC_TARGET: static://code-runner:50055
       PUBLIC_BASE_URL: https://${DOMAIN}
     deploy:
@@ -287,7 +317,9 @@ services:
       redis-host: redis
       redis-port: 6379
       redis-secret: ${REDIS_PASSWORD}
-      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      OTEL_SDK_DISABLED: "true"
+      MANAGEMENT_TRACING_ENABLED: "false"
+      MANAGEMENT_OTLP_METRICS_EXPORT_ENABLED: "false"
     networks:
       - binaq-internal
     depends_on:
@@ -300,6 +332,7 @@ services:
 volumes:
   caddy_data:
   caddy_config:
+  coturn_certs:
   media_storage:
   postgres_data:
   redis_data:

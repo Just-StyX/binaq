@@ -134,168 +134,168 @@ export class LiveClassroomComponent implements OnInit, OnDestroy {
     this.speakers.update((list) => [...list.filter((t) => t.userId !== speakerId), tile]);
   }
 
-  private async connectToRoom(): Promise<void> {
-    this.pc = new RTCPeerConnection({ iceServers: [] });
+  // private async connectToRoom(): Promise<void> {
+  //   this.pc = new RTCPeerConnection({ iceServers: [] });
 
-    this.pc.onicecandidate = (event) => {
-      if (event.candidate) {
-        this.sendSignal({ type: 'candidate', candidate: event.candidate.toJSON() });
-      }
-    };
+  //   this.pc.onicecandidate = (event) => {
+  //     if (event.candidate) {
+  //       this.sendSignal({ type: 'candidate', candidate: event.candidate.toJSON() });
+  //     }
+  //   };
 
-    this.pc.oniceconnectionstatechange = () => {
-      const state = this.pc?.iceConnectionState;
-      if (state === 'failed') {
-        this.errorMessage.set('WebRTC media connection failed (ICE check failed).');
-      } else if (state === 'connected' || state === 'completed') {
-        this.errorMessage.set(null);
-      }
-    };
+  //   this.pc.oniceconnectionstatechange = () => {
+  //     const state = this.pc?.iceConnectionState;
+  //     if (state === 'failed') {
+  //       this.errorMessage.set('WebRTC media connection failed (ICE check failed).');
+  //     } else if (state === 'connected' || state === 'completed') {
+  //       this.errorMessage.set(null);
+  //     }
+  //   };
 
-    let initialOfferSent = false;
-    const sendInitialOffer = async () => {
-      if (initialOfferSent || !this.pc || !this.ws || this.ws.readyState !== WebSocket.OPEN) {
-        return;
-      }
-      initialOfferSent = true;
-      try {
-        this.makingOffer = true;
-        const offer = await this.pc.createOffer();
-        await this.pc.setLocalDescription(offer);
-        this.sendSignal({ type: 'offer', sdp: offer });
-      } finally {
-        this.makingOffer = false;
-      }
-    };
+  //   let initialOfferSent = false;
+  //   const sendInitialOffer = async () => {
+  //     if (initialOfferSent || !this.pc || !this.ws || this.ws.readyState !== WebSocket.OPEN) {
+  //       return;
+  //     }
+  //     initialOfferSent = true;
+  //     try {
+  //       this.makingOffer = true;
+  //       const offer = await this.pc.createOffer();
+  //       await this.pc.setLocalDescription(offer);
+  //       this.sendSignal({ type: 'offer', sdp: offer });
+  //     } finally {
+  //       this.makingOffer = false;
+  //     }
+  //   };
 
-    this.pc.onnegotiationneeded = async () => {
-      if (
-        !initialOfferSent ||
-        !this.pc ||
-        !this.ws ||
-        this.ws.readyState !== WebSocket.OPEN ||
-        this.makingOffer
-      ) {
-        return;
-      }
-      try {
-        this.makingOffer = true;
-        const offer = await this.pc.createOffer();
-        await this.pc.setLocalDescription(offer);
-        this.sendSignal({ type: 'offer', sdp: offer });
-      } finally {
-        this.makingOffer = false;
-      }
-    };
+  //   this.pc.onnegotiationneeded = async () => {
+  //     if (
+  //       !initialOfferSent ||
+  //       !this.pc ||
+  //       !this.ws ||
+  //       this.ws.readyState !== WebSocket.OPEN ||
+  //       this.makingOffer
+  //     ) {
+  //       return;
+  //     }
+  //     try {
+  //       this.makingOffer = true;
+  //       const offer = await this.pc.createOffer();
+  //       await this.pc.setLocalDescription(offer);
+  //       this.sendSignal({ type: 'offer', sdp: offer });
+  //     } finally {
+  //       this.makingOffer = false;
+  //     }
+  //   };
 
-    this.pc.addTransceiver('video', { direction: 'recvonly' });
-    this.pc.addTransceiver('audio', { direction: 'recvonly' });
+  //   this.pc.addTransceiver('video', { direction: 'recvonly' });
+  //   this.pc.addTransceiver('audio', { direction: 'recvonly' });
 
-    this.pc.ontrack = (event) => {
-      if (event.track.kind !== 'video') {
-        return;
-      }
+  //   this.pc.ontrack = (event) => {
+  //     if (event.track.kind !== 'video') {
+  //       return;
+  //     }
 
-      const remoteStream = event.streams?.[0] ?? new MediaStream([event.track]);
-      const speakerId = remoteStream.id.split('_')[0];
-      const myId = this.auth.userId();
-      if (speakerId === myId) return;
+  //     const remoteStream = event.streams?.[0] ?? new MediaStream([event.track]);
+  //     const speakerId = remoteStream.id.split('_')[0];
+  //     const myId = this.auth.userId();
+  //     if (speakerId === myId) return;
 
-      const speakerName = this.participantsMap()[speakerId] || 'Participant';
+  //     const speakerName = this.participantsMap()[speakerId] || 'Participant';
 
-      this.speakers.update((list) => {
-        const filtered = list.filter((t) => t.userId !== speakerId);
-        return [
-          ...filtered,
-          {
-            userId: speakerId,
-            username: speakerName,
-            stream: remoteStream,
-            isLocal: false,
-            videoEnabled: true,
-          },
-        ];
-      });
+  //     this.speakers.update((list) => {
+  //       const filtered = list.filter((t) => t.userId !== speakerId);
+  //       return [
+  //         ...filtered,
+  //         {
+  //           userId: speakerId,
+  //           username: speakerName,
+  //           stream: remoteStream,
+  //           isLocal: false,
+  //           videoEnabled: true,
+  //         },
+  //       ];
+  //     });
 
-      this.sendSignal({ type: 'request-keyframe' });
-    };
+  //     this.sendSignal({ type: 'request-keyframe' });
+  //   };
 
-    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const wsUrl = `${proto}//${window.location.host}/ws/live?session_id=${encodeURIComponent(this.sessionId)}`;
-    this.ws = new WebSocket(wsUrl);
+  //   const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  //   const wsUrl = `${proto}//${window.location.host}/ws/live?session_id=${encodeURIComponent(this.sessionId)}`;
+  //   this.ws = new WebSocket(wsUrl);
 
-    this.ws.onopen = () => {
-      this.connected.set(true);
-      // Fallback if server doesn't emit ice-config within 600ms
-      setTimeout(() => void sendInitialOffer(), 600);
-    };
+  //   this.ws.onopen = () => {
+  //     this.connected.set(true);
+  //     // Fallback if server doesn't emit ice-config within 600ms
+  //     setTimeout(() => void sendInitialOffer(), 600);
+  //   };
 
-    this.ws.onclose = () => this.connected.set(false);
+  //   this.ws.onclose = () => this.connected.set(false);
 
-    this.ws.onmessage = async (event) => {
-      const msg: SignalMessage = JSON.parse(event.data);
+  //   this.ws.onmessage = async (event) => {
+  //     const msg: SignalMessage = JSON.parse(event.data);
 
-      if (msg.type === 'ice-config' && msg.iceServers && this.pc) {
-        this.pc.setConfiguration({ iceServers: msg.iceServers });
-        await sendInitialOffer();
-      } else if (msg.type === 'offer' && msg.sdp && this.pc) {
-        await this.pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
-        const answer = await this.pc.createAnswer();
-        await this.pc.setLocalDescription(answer);
-        this.sendSignal({ type: 'answer', sdp: answer });
-      } else if (msg.type === 'answer' && msg.sdp && this.pc) {
-        await this.pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
-      } else if (msg.type === 'candidate' && msg.candidate && this.pc) {
-        await this.pc.addIceCandidate(new RTCIceCandidate(msg.candidate));
-      } else if (msg.type === 'peers' && msg.participants) {
-        this.participantsMap.set(msg.participants);
-        this.speakers.update((list) =>
-          list.map((t) => ({
-            ...t,
-            username: t.isLocal ? this.auth.username() : msg.participants![t.userId] || t.username,
-          })),
-        );
-      } else if (msg.type === 'peer-left' && msg.userId) {
-        this.speakers.update((list) => list.filter((t) => t.userId !== msg.userId));
-        if (this.activePresenterId() === msg.userId) {
-          this.activePresenterId.set(null);
-        }
-      } else if (msg.type === 'camera-off' && msg.userId) {
-        this.speakers.update((list) =>
-          list.map((t) => (t.userId === msg.userId ? { ...t, videoEnabled: false } : t)),
-        );
-      } else if (msg.type === 'camera-on' && msg.userId) {
-        this.speakers.update((list) =>
-          list.map((t) => (t.userId === msg.userId ? { ...t, videoEnabled: true } : t)),
-        );
-      } else if (msg.type === 'screen-share-started' && msg.userId) {
-        this.activePresenterId.set(msg.userId);
-        this.speakers.update((list) =>
-          list.map((t) => (t.userId === msg.userId ? { ...t, videoEnabled: true } : t)),
-        );
-      } else if (msg.type === 'screen-share-stopped' && msg.userId) {
-        if (this.activePresenterId() === msg.userId) {
-          this.activePresenterId.set(null);
-        }
-      } else if (msg.type === 'force-mute') {
-        this.localStream?.getAudioTracks().forEach((t) => (t.enabled = false));
-        this.micOn.set(false);
-        this.errorMessage.set('Your microphone was muted by the instructor.');
-      } else if (msg.type === 'chat' && msg.text) {
-        this.chatMessages.update((msgs) => [
-          ...msgs,
-          {
-            userId: msg.userId || '',
-            username: msg.username || 'Learner',
-            text: msg.text!,
-            timestamp: msg.timestamp || '',
-          },
-        ]);
-      } else if (msg.type === 'error' && msg.text) {
-        this.errorMessage.set(msg.text);
-      }
-    };
-  }
+  //     if (msg.type === 'ice-config' && msg.iceServers && this.pc) {
+  //       this.pc.setConfiguration({ iceServers: msg.iceServers });
+  //       await sendInitialOffer();
+  //     } else if (msg.type === 'offer' && msg.sdp && this.pc) {
+  //       await this.pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
+  //       const answer = await this.pc.createAnswer();
+  //       await this.pc.setLocalDescription(answer);
+  //       this.sendSignal({ type: 'answer', sdp: answer });
+  //     } else if (msg.type === 'answer' && msg.sdp && this.pc) {
+  //       await this.pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
+  //     } else if (msg.type === 'candidate' && msg.candidate && this.pc) {
+  //       await this.pc.addIceCandidate(new RTCIceCandidate(msg.candidate));
+  //     } else if (msg.type === 'peers' && msg.participants) {
+  //       this.participantsMap.set(msg.participants);
+  //       this.speakers.update((list) =>
+  //         list.map((t) => ({
+  //           ...t,
+  //           username: t.isLocal ? this.auth.username() : msg.participants![t.userId] || t.username,
+  //         })),
+  //       );
+  //     } else if (msg.type === 'peer-left' && msg.userId) {
+  //       this.speakers.update((list) => list.filter((t) => t.userId !== msg.userId));
+  //       if (this.activePresenterId() === msg.userId) {
+  //         this.activePresenterId.set(null);
+  //       }
+  //     } else if (msg.type === 'camera-off' && msg.userId) {
+  //       this.speakers.update((list) =>
+  //         list.map((t) => (t.userId === msg.userId ? { ...t, videoEnabled: false } : t)),
+  //       );
+  //     } else if (msg.type === 'camera-on' && msg.userId) {
+  //       this.speakers.update((list) =>
+  //         list.map((t) => (t.userId === msg.userId ? { ...t, videoEnabled: true } : t)),
+  //       );
+  //     } else if (msg.type === 'screen-share-started' && msg.userId) {
+  //       this.activePresenterId.set(msg.userId);
+  //       this.speakers.update((list) =>
+  //         list.map((t) => (t.userId === msg.userId ? { ...t, videoEnabled: true } : t)),
+  //       );
+  //     } else if (msg.type === 'screen-share-stopped' && msg.userId) {
+  //       if (this.activePresenterId() === msg.userId) {
+  //         this.activePresenterId.set(null);
+  //       }
+  //     } else if (msg.type === 'force-mute') {
+  //       this.localStream?.getAudioTracks().forEach((t) => (t.enabled = false));
+  //       this.micOn.set(false);
+  //       this.errorMessage.set('Your microphone was muted by the instructor.');
+  //     } else if (msg.type === 'chat' && msg.text) {
+  //       this.chatMessages.update((msgs) => [
+  //         ...msgs,
+  //         {
+  //           userId: msg.userId || '',
+  //           username: msg.username || 'Learner',
+  //           text: msg.text!,
+  //           timestamp: msg.timestamp || '',
+  //         },
+  //       ]);
+  //     } else if (msg.type === 'error' && msg.text) {
+  //       this.errorMessage.set(msg.text);
+  //     }
+  //   };
+  // }
 
   async toggleCamera(): Promise<void> {
     if (!this.pc) return;
@@ -538,6 +538,154 @@ export class LiveClassroomComponent implements OnInit, OnDestroy {
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify(msg));
     }
+  }
+
+  private async initPeerConnection(iceServers: RTCIceServer[]): Promise<void> {
+    if (this.pc) {
+      this.pc.close();
+    }
+
+    this.pc = new RTCPeerConnection({ iceServers });
+
+    this.pc.addTransceiver('video', { direction: 'recvonly' });
+    this.pc.addTransceiver('audio', { direction: 'recvonly' });
+
+    this.pc.onicecandidate = (event) => {
+      if (event.candidate) {
+        this.sendSignal({ type: 'candidate', candidate: event.candidate.toJSON() });
+      }
+    };
+
+    this.pc.oniceconnectionstatechange = () => {
+      const state = this.pc?.iceConnectionState;
+      if (state === 'failed') {
+        this.errorMessage.set('WebRTC media connection failed (ICE check failed).');
+      } else if (state === 'connected' || state === 'completed') {
+        this.errorMessage.set(null);
+      }
+    };
+
+    this.pc.onnegotiationneeded = async () => {
+      if (!this.pc || !this.ws || this.ws.readyState !== WebSocket.OPEN || this.makingOffer) {
+        return;
+      }
+      try {
+        this.makingOffer = true;
+        const offer = await this.pc.createOffer();
+        await this.pc.setLocalDescription(offer);
+        this.sendSignal({ type: 'offer', sdp: offer });
+      } finally {
+        this.makingOffer = false;
+      }
+    };
+
+    this.pc.ontrack = (event) => {
+      if (event.track.kind !== 'video') {
+        return;
+      }
+
+      const remoteStream = event.streams?.[0] ?? new MediaStream([event.track]);
+      const speakerId = remoteStream.id.split('_')[0];
+      const myId = this.auth.userId();
+      if (speakerId === myId) return;
+
+      const speakerName = this.participantsMap()[speakerId] || 'Participant';
+
+      this.speakers.update((list) => {
+        const filtered = list.filter((t) => t.userId !== speakerId);
+        return [
+          ...filtered,
+          {
+            userId: speakerId,
+            username: speakerName,
+            stream: remoteStream,
+            isLocal: false,
+            videoEnabled: true,
+          },
+        ];
+      });
+
+      this.sendSignal({ type: 'request-keyframe' });
+    };
+
+    const offer = await this.pc.createOffer();
+    await this.pc.setLocalDescription(offer);
+    this.sendSignal({ type: 'offer', sdp: offer });
+  }
+
+  private connectToRoom(): void {
+    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const wsUrl = `${proto}//${window.location.host}/ws/live?session_id=${encodeURIComponent(this.sessionId)}`;
+    this.ws = new WebSocket(wsUrl);
+
+    this.ws.onopen = () => {
+      this.connected.set(true);
+    };
+
+    this.ws.onclose = () => this.connected.set(false);
+
+    this.ws.onmessage = async (event) => {
+      const msg: SignalMessage = JSON.parse(event.data);
+
+      if (msg.type === 'ice-config') {
+        await this.initPeerConnection(msg.iceServers ?? []);
+      } else if (msg.type === 'offer' && msg.sdp && this.pc) {
+        await this.pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
+        const answer = await this.pc.createAnswer();
+        await this.pc.setLocalDescription(answer);
+        this.sendSignal({ type: 'answer', sdp: answer });
+      } else if (msg.type === 'answer' && msg.sdp && this.pc) {
+        await this.pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
+      } else if (msg.type === 'candidate' && msg.candidate && this.pc) {
+        await this.pc.addIceCandidate(new RTCIceCandidate(msg.candidate));
+      } else if (msg.type === 'peers' && msg.participants) {
+        this.participantsMap.set(msg.participants);
+        this.speakers.update((list) =>
+          list.map((t) => ({
+            ...t,
+            username: t.isLocal ? this.auth.username() : msg.participants![t.userId] || t.username,
+          })),
+        );
+      } else if (msg.type === 'peer-left' && msg.userId) {
+        this.speakers.update((list) => list.filter((t) => t.userId !== msg.userId));
+        if (this.activePresenterId() === msg.userId) {
+          this.activePresenterId.set(null);
+        }
+      } else if (msg.type === 'camera-off' && msg.userId) {
+        this.speakers.update((list) =>
+          list.map((t) => (t.userId === msg.userId ? { ...t, videoEnabled: false } : t)),
+        );
+      } else if (msg.type === 'camera-on' && msg.userId) {
+        this.speakers.update((list) =>
+          list.map((t) => (t.userId === msg.userId ? { ...t, videoEnabled: true } : t)),
+        );
+      } else if (msg.type === 'screen-share-started' && msg.userId) {
+        this.activePresenterId.set(msg.userId);
+        this.speakers.update((list) =>
+          list.map((t) => (t.userId === msg.userId ? { ...t, videoEnabled: true } : t)),
+        );
+      } else if (msg.type === 'screen-share-stopped' && msg.userId) {
+        if (this.activePresenterId() === msg.userId) {
+          this.activePresenterId.set(null);
+        }
+      } else if (msg.type === 'force-mute') {
+        this.localStream?.getAudioTracks().forEach((t) => (t.enabled = false));
+        this.micOn.set(false);
+        this.errorMessage.set('Your microphone was muted by the instructor.');
+      } else if (msg.type === 'chat' && msg.text) {
+        this.chatMessages.update((msgs) => [
+          ...msgs,
+          {
+            userId: msg.userId || '',
+            username: msg.username || 'Learner',
+            text: msg.text!,
+            timestamp: msg.timestamp || '',
+          },
+        ]);
+      } else if (msg.type === 'error' && msg.text) {
+        this.errorMessage.set(msg.text);
+      }
+    };
   }
 }
 
