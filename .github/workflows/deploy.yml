@@ -132,11 +132,15 @@ jobs:
             echo "${{ secrets.GHCR_READ_TOKEN }}" | docker login ghcr.io -u "${{ env.OWNER }}" --password-stdin
             docker compose -f infra/prod/docker-compose.prod.yml --env-file .env.prod pull
 
-            # Re-run angular-builder so the shared static volume gets the new frontend bundle
-            docker compose -f infra/prod/docker-compose.prod.yml --env-file .env.prod up -d --force-recreate angular-builder
+            # Refresh the shared Angular static volume cleanly without hanging on one-shot dependencies
+            docker compose -f infra/prod/docker-compose.prod.yml --env-file .env.prod run --rm angular-builder
 
-            # Rolling restart of updated services without touching stateful data volumes
-            docker compose -f infra/prod/docker-compose.prod.yml --env-file .env.prod up -d --remove-orphans
+            # Rolling restart of long-running services without re-triggering one-shot init containers
+            docker compose -f infra/prod/docker-compose.prod.yml --env-file .env.prod up -d --no-deps --remove-orphans \
+              caddy nginx coturn-cert-sync coturn postgres redis rabbitmq vault keycloak \
+              lms-core code-runner lxp-overlay analytics-notification media-server \
+              composition-layer edge-gateway otel-collector tempo prometheus grafana
 
             # Prune dangling old images to keep VPS disk clean
             docker image prune -f
+
