@@ -47,7 +47,7 @@ jobs:
         working-directory: ${{ matrix.dir }}
         run: |
           SHA_TAG="${GITHUB_SHA::7}"
-          FULL_IMAGE="${REGISTRY}/${OWNER}/${matrix.image}"
+          FULL_IMAGE="${REGISTRY}/${OWNER}/${{ matrix.image }}"
           ./gradlew bootBuildImage \
             --imageName="${FULL_IMAGE}:latest" \
             --publishImage \
