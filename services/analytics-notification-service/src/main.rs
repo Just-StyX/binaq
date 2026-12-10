@@ -1,10 +1,10 @@
-use lapin::{options::*, types::FieldTable, Connection, ConnectionProperties};
+use lapin::{Connection, ConnectionProperties, options::*, types::FieldTable};
 use serde::Deserialize;
-use sqlx::{postgres::PgPoolOptions, PgPool};
+use sqlx::{PgPool, postgres::PgPoolOptions};
 use std::{pin::Pin, sync::Arc};
 use tokio::sync::broadcast;
-use tokio_stream::{wrappers::BroadcastStream, Stream, StreamExt};
-use tonic::{transport::Server, Request, Response, Status};
+use tokio_stream::{Stream, StreamExt, wrappers::BroadcastStream};
+use tonic::{Request, Response, Status, transport::Server};
 use uuid::Uuid;
 
 mod mailer;
@@ -13,7 +13,6 @@ mod telemetry;
 mod vault;
 
 use mailer::Mailer;
-
 
 pub mod proto {
     pub mod common {
@@ -29,16 +28,20 @@ pub mod proto {
 }
 
 use proto::analytics::v1::{
-    analytics_notification_service_server::{
-        AnalyticsNotificationService, AnalyticsNotificationServiceServer,
-    },
     AckResponse, CourseEngagementItem, DailyMetricPoint, GetPlatformAnalyticsRequest,
     ListNotificationsRequest, ListNotificationsResponse, MarkAllNotificationsReadRequest,
     MarkNotificationReadRequest, NotificationItem, PlatformAnalyticsResponse,
     StreamNotificationsRequest,
+    analytics_notification_service_server::{
+        AnalyticsNotificationService, AnalyticsNotificationServiceServer,
+    },
 };
 
-use crate::proto::analytics::v1::{CancelScheduledTaskRequest, ListScheduledTasksRequest, ListScheduledTasksResponse, ScheduleTaskRequest, ScheduledTaskItem, SendContactInquiryRequest, UpsertNotificationPreferencesRequest};
+use crate::proto::analytics::v1::{
+    CancelScheduledTaskRequest, ListScheduledTasksRequest, ListScheduledTasksResponse,
+    ScheduleTaskRequest, ScheduledTaskItem, SendContactInquiryRequest,
+    UpsertNotificationPreferencesRequest,
+};
 
 #[derive(Clone, Debug)]
 struct LiveNotification {
@@ -101,12 +104,18 @@ impl AnalyticsNotificationService for Arc<AppState> {
     ) -> Result<Response<ListNotificationsResponse>, Status> {
         crate::telemetry::attach_parent_trace(request.metadata());
         let req = request.into_inner();
-        let ctx = req.ctx.ok_or_else(|| Status::invalid_argument("Missing ctx"))?;
+        let ctx = req
+            .ctx
+            .ok_or_else(|| Status::invalid_argument("Missing ctx"))?;
         let tenant_id = Uuid::parse_str(&ctx.tenant_id)
             .map_err(|_| Status::invalid_argument("Invalid tenant_id"))?;
         let user_id = Uuid::parse_str(&ctx.user_id)
             .map_err(|_| Status::invalid_argument("Invalid user_id"))?;
-        let limit = if req.limit <= 0 { 25 } else { req.limit.min(100) } as i64;
+        let limit = if req.limit <= 0 {
+            25
+        } else {
+            req.limit.min(100)
+        } as i64;
 
         let rows = sqlx::query_as::<_, (Uuid, String, String, String, String, bool, String)>(
             r#"
@@ -136,17 +145,19 @@ impl AnalyticsNotificationService for Arc<AppState> {
 
         let notifications = rows
             .into_iter()
-            .map(|(id, event_type, title, message, action_url, is_read, created_at)| {
-                NotificationItem {
-                    id: id.to_string(),
-                    event_type,
-                    title,
-                    message,
-                    action_url,
-                    is_read,
-                    created_at,
-                }
-            })
+            .map(
+                |(id, event_type, title, message, action_url, is_read, created_at)| {
+                    NotificationItem {
+                        id: id.to_string(),
+                        event_type,
+                        title,
+                        message,
+                        action_url,
+                        is_read,
+                        created_at,
+                    }
+                },
+            )
             .collect();
 
         Ok(Response::new(ListNotificationsResponse {
@@ -162,18 +173,22 @@ impl AnalyticsNotificationService for Arc<AppState> {
     ) -> Result<Response<AckResponse>, Status> {
         crate::telemetry::attach_parent_trace(request.metadata());
         let req = request.into_inner();
-        let ctx = req.ctx.ok_or_else(|| Status::invalid_argument("Missing ctx"))?;
+        let ctx = req
+            .ctx
+            .ok_or_else(|| Status::invalid_argument("Missing ctx"))?;
         let user_id = Uuid::parse_str(&ctx.user_id)
             .map_err(|_| Status::invalid_argument("Invalid user_id"))?;
         let notif_id = Uuid::parse_str(&req.notification_id)
             .map_err(|_| Status::invalid_argument("Invalid notification_id"))?;
 
-        sqlx::query("UPDATE notifications SET is_read = TRUE WHERE id = $1 AND recipient_user_id = $2")
-            .bind(notif_id)
-            .bind(user_id)
-            .execute(&self.db)
-            .await
-            .map_err(|e| Status::internal(e.to_string()))?;
+        sqlx::query(
+            "UPDATE notifications SET is_read = TRUE WHERE id = $1 AND recipient_user_id = $2",
+        )
+        .bind(notif_id)
+        .bind(user_id)
+        .execute(&self.db)
+        .await
+        .map_err(|e| Status::internal(e.to_string()))?;
 
         Ok(Response::new(AckResponse { success: true }))
     }
@@ -185,7 +200,9 @@ impl AnalyticsNotificationService for Arc<AppState> {
     ) -> Result<Response<AckResponse>, Status> {
         crate::telemetry::attach_parent_trace(request.metadata());
         let req = request.into_inner();
-        let ctx = req.ctx.ok_or_else(|| Status::invalid_argument("Missing ctx"))?;
+        let ctx = req
+            .ctx
+            .ok_or_else(|| Status::invalid_argument("Missing ctx"))?;
         let tenant_id = Uuid::parse_str(&ctx.tenant_id)
             .map_err(|_| Status::invalid_argument("Invalid tenant_id"))?;
         let user_id = Uuid::parse_str(&ctx.user_id)
@@ -211,15 +228,16 @@ impl AnalyticsNotificationService for Arc<AppState> {
     ) -> Result<Response<Self::StreamNotificationsStream>, Status> {
         crate::telemetry::attach_parent_trace(request.metadata());
         let req = request.into_inner();
-        let ctx = req.ctx.ok_or_else(|| Status::invalid_argument("Missing ctx"))?;
+        let ctx = req
+            .ctx
+            .ok_or_else(|| Status::invalid_argument("Missing ctx"))?;
         let target_tenant = ctx.tenant_id;
         let target_user = ctx.user_id;
 
         let rx = self.tx.subscribe();
         let stream = BroadcastStream::new(rx).filter_map(move |msg| match msg {
             Ok(notif)
-                if notif.tenant_id == target_tenant
-                    && notif.recipient_user_id == target_user =>
+                if notif.tenant_id == target_tenant && notif.recipient_user_id == target_user =>
             {
                 Some(Ok(notif.item))
             }
@@ -236,7 +254,9 @@ impl AnalyticsNotificationService for Arc<AppState> {
     ) -> Result<Response<PlatformAnalyticsResponse>, Status> {
         crate::telemetry::attach_parent_trace(request.metadata());
         let req = request.into_inner();
-        let ctx = req.ctx.ok_or_else(|| Status::invalid_argument("Missing ctx"))?;
+        let ctx = req
+            .ctx
+            .ok_or_else(|| Status::invalid_argument("Missing ctx"))?;
         let tenant_id = Uuid::parse_str(&ctx.tenant_id)
             .map_err(|_| Status::invalid_argument("Invalid tenant_id"))?;
         let days = if req.days <= 0 { 14 } else { req.days.min(90) };
@@ -287,13 +307,15 @@ impl AnalyticsNotificationService for Arc<AppState> {
 
         let daily_series = daily_rows
             .into_iter()
-            .map(|(date, learners, completed, quizzes, w_sec)| DailyMetricPoint {
-                date,
-                active_learners: learners as i32,
-                lessons_completed: completed as i32,
-                quizzes_submitted: quizzes as i32,
-                watch_minutes: (w_sec.unwrap_or(0) / 60) as i32,
-            })
+            .map(
+                |(date, learners, completed, quizzes, w_sec)| DailyMetricPoint {
+                    date,
+                    active_learners: learners as i32,
+                    lessons_completed: completed as i32,
+                    quizzes_submitted: quizzes as i32,
+                    watch_minutes: (w_sec.unwrap_or(0) / 60) as i32,
+                },
+            )
             .collect();
 
         let course_rows = sqlx::query_as::<_, (Uuid, i64, i64, Option<f64>, Option<i64>)>(
@@ -318,13 +340,15 @@ impl AnalyticsNotificationService for Arc<AppState> {
 
         let top_courses = course_rows
             .into_iter()
-            .map(|(cid, events, completions, c_avg, w_sec)| CourseEngagementItem {
-                course_id: cid.to_string(),
-                total_events: events as i32,
-                completions: completions as i32,
-                average_quiz_score: ((c_avg.unwrap_or(0.0) * 10.0).round()) / 10.0,
-                total_watch_minutes: (w_sec.unwrap_or(0) / 60) as i32,
-            })
+            .map(
+                |(cid, events, completions, c_avg, w_sec)| CourseEngagementItem {
+                    course_id: cid.to_string(),
+                    total_events: events as i32,
+                    completions: completions as i32,
+                    average_quiz_score: ((c_avg.unwrap_or(0.0) * 10.0).round()) / 10.0,
+                    total_watch_minutes: (w_sec.unwrap_or(0) / 60) as i32,
+                },
+            )
             .collect();
 
         Ok(Response::new(PlatformAnalyticsResponse {
@@ -338,20 +362,22 @@ impl AnalyticsNotificationService for Arc<AppState> {
         }))
     }
 
-     #[tracing::instrument(skip(self, request))]
-     async fn upsert_notification_preferences(
-         &self,
-         request: Request<UpsertNotificationPreferencesRequest>,
-     ) -> Result<Response<AckResponse>, Status> {
-         crate::telemetry::attach_parent_trace(request.metadata());
-         let req = request.into_inner();
-         let ctx = req.ctx.ok_or_else(|| Status::invalid_argument("Missing ctx"))?;
-         let tenant_id = Uuid::parse_str(&ctx.tenant_id)
-             .map_err(|_| Status::invalid_argument("Invalid tenant_id"))?;
-         let user_id = Uuid::parse_str(&ctx.user_id)
-             .map_err(|_| Status::invalid_argument("Invalid user_id"))?;
-    
-         sqlx::query(
+    #[tracing::instrument(skip(self, request))]
+    async fn upsert_notification_preferences(
+        &self,
+        request: Request<UpsertNotificationPreferencesRequest>,
+    ) -> Result<Response<AckResponse>, Status> {
+        crate::telemetry::attach_parent_trace(request.metadata());
+        let req = request.into_inner();
+        let ctx = req
+            .ctx
+            .ok_or_else(|| Status::invalid_argument("Missing ctx"))?;
+        let tenant_id = Uuid::parse_str(&ctx.tenant_id)
+            .map_err(|_| Status::invalid_argument("Invalid tenant_id"))?;
+        let user_id = Uuid::parse_str(&ctx.user_id)
+            .map_err(|_| Status::invalid_argument("Invalid user_id"))?;
+
+        sqlx::query(
              r#"
              INSERT INTO user_notification_preferences (tenant_id, user_id, email, email_enabled, weekly_digest_enabled, updated_at)
              VALUES ($1, $2, $3, $4, $5, NOW())
@@ -371,62 +397,66 @@ impl AnalyticsNotificationService for Arc<AppState> {
          .execute(&self.db)
          .await
          .map_err(|e| Status::internal(e.to_string()))?;
-    
-         Ok(Response::new(AckResponse { success: true }))
-     }
-    
-     #[tracing::instrument(skip(self, request))]
-     async fn schedule_task(
-         &self,
-         request: Request<ScheduleTaskRequest>,
-     ) -> Result<Response<ScheduledTaskItem>, Status> {
-         crate::telemetry::attach_parent_trace(request.metadata());
-         let req = request.into_inner();
-         let ctx = req.ctx.ok_or_else(|| Status::invalid_argument("Missing ctx"))?;
-         let tenant_id = Uuid::parse_str(&ctx.tenant_id)
-             .map_err(|_| Status::invalid_argument("Invalid tenant_id"))?;
-         let created_by = Uuid::parse_str(&ctx.user_id)
-             .map_err(|_| Status::invalid_argument("Invalid user_id"))?;
-    
-         let course_uuid = if req.course_id.trim().is_empty() {
-             None
-         } else {
-             Some(
-                 Uuid::parse_str(req.course_id.trim())
-                     .map_err(|_| Status::invalid_argument("Invalid course_id"))?,
-             )
-         };
-    
-         let run_at_dt = chrono::DateTime::parse_from_rfc3339(req.run_at_iso.trim())
-             .map_err(|_| Status::invalid_argument("run_at_iso must be valid ISO-8601 / RFC-3339 timestamp"))?
-             .with_timezone(&chrono::Utc);
-    
-         let recipient_uuids: Vec<Uuid> = req
-             .recipient_user_ids
-             .iter()
-             .filter_map(|id| Uuid::parse_str(id.trim()).ok())
-             .collect();
-    
-         let recurrence_opt = if req.recurrence_interval_seconds > 0 {
-             Some(req.recurrence_interval_seconds)
-         } else {
-             None
-         };
-    
-         let task_id = Uuid::new_v4();
-         let task_type = if req.task_type.trim().is_empty() {
-             "LIVE_CLASS_REMINDER"
-         } else {
-             req.task_type.trim()
-         };
-         let action_url = if req.action_url.trim().is_empty() {
-             "/dashboard"
-         } else {
-             req.action_url.trim()
-         };
-    
-         let formatted_run_at: String = sqlx::query_scalar(
-             r#"
+
+        Ok(Response::new(AckResponse { success: true }))
+    }
+
+    #[tracing::instrument(skip(self, request))]
+    async fn schedule_task(
+        &self,
+        request: Request<ScheduleTaskRequest>,
+    ) -> Result<Response<ScheduledTaskItem>, Status> {
+        crate::telemetry::attach_parent_trace(request.metadata());
+        let req = request.into_inner();
+        let ctx = req
+            .ctx
+            .ok_or_else(|| Status::invalid_argument("Missing ctx"))?;
+        let tenant_id = Uuid::parse_str(&ctx.tenant_id)
+            .map_err(|_| Status::invalid_argument("Invalid tenant_id"))?;
+        let created_by = Uuid::parse_str(&ctx.user_id)
+            .map_err(|_| Status::invalid_argument("Invalid user_id"))?;
+
+        let course_uuid = if req.course_id.trim().is_empty() {
+            None
+        } else {
+            Some(
+                Uuid::parse_str(req.course_id.trim())
+                    .map_err(|_| Status::invalid_argument("Invalid course_id"))?,
+            )
+        };
+
+        let run_at_dt = chrono::DateTime::parse_from_rfc3339(req.run_at_iso.trim())
+            .map_err(|_| {
+                Status::invalid_argument("run_at_iso must be valid ISO-8601 / RFC-3339 timestamp")
+            })?
+            .with_timezone(&chrono::Utc);
+
+        let recipient_uuids: Vec<Uuid> = req
+            .recipient_user_ids
+            .iter()
+            .filter_map(|id| Uuid::parse_str(id.trim()).ok())
+            .collect();
+
+        let recurrence_opt = if req.recurrence_interval_seconds > 0 {
+            Some(req.recurrence_interval_seconds)
+        } else {
+            None
+        };
+
+        let task_id = Uuid::new_v4();
+        let task_type = if req.task_type.trim().is_empty() {
+            "LIVE_CLASS_REMINDER"
+        } else {
+            req.task_type.trim()
+        };
+        let action_url = if req.action_url.trim().is_empty() {
+            "/dashboard"
+        } else {
+            req.action_url.trim()
+        };
+
+        let formatted_run_at: String = sqlx::query_scalar(
+            r#"
              INSERT INTO scheduled_tasks (
                  id, tenant_id, course_id, created_by_user_id, task_type,
                  title, message, action_url, recipient_emails, recipient_user_ids,
@@ -435,64 +465,66 @@ impl AnalyticsNotificationService for Arc<AppState> {
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
              RETURNING to_char(run_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
              "#,
-         )
-         .bind(task_id)
-         .bind(tenant_id)
-         .bind(course_uuid)
-         .bind(created_by)
-         .bind(task_type)
-         .bind(req.title.trim())
-         .bind(req.message.trim())
-         .bind(action_url)
-         .bind(&req.recipient_emails)
-         .bind(&recipient_uuids)
-         .bind(run_at_dt)
-         .bind(recurrence_opt)
-         .fetch_one(&self.db)
-         .await
-         .map_err(|e| Status::internal(e.to_string()))?;
-    
-         Ok(Response::new(ScheduledTaskItem {
-             id: task_id.to_string(),
-             course_id: req.course_id,
-             task_type: task_type.to_string(),
-             title: req.title,
-             message: req.message,
-             action_url: action_url.to_string(),
-             run_at: formatted_run_at,
-             recurrence_interval_seconds: recurrence_opt.unwrap_or(0),
-             status: "PENDING".to_string(),
-         }))
-     }
-    
-     #[tracing::instrument(skip(self, request))]
-     async fn list_scheduled_tasks(
-         &self,
-         request: Request<ListScheduledTasksRequest>,
-     ) -> Result<Response<ListScheduledTasksResponse>, Status> {
-         crate::telemetry::attach_parent_trace(request.metadata());
-         let req = request.into_inner();
-         let ctx = req.ctx.ok_or_else(|| Status::invalid_argument("Missing ctx"))?;
-         let tenant_id = Uuid::parse_str(&ctx.tenant_id)
-             .map_err(|_| Status::invalid_argument("Invalid tenant_id"))?;
-    
-         let course_filter = Uuid::parse_str(req.course_id.trim()).ok();
-    
-         let rows = sqlx::query_as::<
-             _,
-             (
-                 Uuid,
-                 Option<Uuid>,
-                 String,
-                 String,
-                 String,
-                 String,
-                 String,
-                 Option<i32>,
-                 String,
-             ),
-         >(
-             r#"
+        )
+        .bind(task_id)
+        .bind(tenant_id)
+        .bind(course_uuid)
+        .bind(created_by)
+        .bind(task_type)
+        .bind(req.title.trim())
+        .bind(req.message.trim())
+        .bind(action_url)
+        .bind(&req.recipient_emails)
+        .bind(&recipient_uuids)
+        .bind(run_at_dt)
+        .bind(recurrence_opt)
+        .fetch_one(&self.db)
+        .await
+        .map_err(|e| Status::internal(e.to_string()))?;
+
+        Ok(Response::new(ScheduledTaskItem {
+            id: task_id.to_string(),
+            course_id: req.course_id,
+            task_type: task_type.to_string(),
+            title: req.title,
+            message: req.message,
+            action_url: action_url.to_string(),
+            run_at: formatted_run_at,
+            recurrence_interval_seconds: recurrence_opt.unwrap_or(0),
+            status: "PENDING".to_string(),
+        }))
+    }
+
+    #[tracing::instrument(skip(self, request))]
+    async fn list_scheduled_tasks(
+        &self,
+        request: Request<ListScheduledTasksRequest>,
+    ) -> Result<Response<ListScheduledTasksResponse>, Status> {
+        crate::telemetry::attach_parent_trace(request.metadata());
+        let req = request.into_inner();
+        let ctx = req
+            .ctx
+            .ok_or_else(|| Status::invalid_argument("Missing ctx"))?;
+        let tenant_id = Uuid::parse_str(&ctx.tenant_id)
+            .map_err(|_| Status::invalid_argument("Invalid tenant_id"))?;
+
+        let course_filter = Uuid::parse_str(req.course_id.trim()).ok();
+
+        let rows = sqlx::query_as::<
+            _,
+            (
+                Uuid,
+                Option<Uuid>,
+                String,
+                String,
+                String,
+                String,
+                String,
+                Option<i32>,
+                String,
+            ),
+        >(
+            r#"
              SELECT
                  id,
                  course_id,
@@ -509,50 +541,51 @@ impl AnalyticsNotificationService for Arc<AppState> {
              ORDER BY run_at DESC
              LIMIT 50
              "#,
-         )
-         .bind(tenant_id)
-         .bind(course_filter)
-         .fetch_all(&self.db)
-         .await
-         .map_err(|e| Status::internal(e.to_string()))?;
-    
-         let tasks = rows
-             .into_iter()
-             .map(
-    
-                 |(id, cid, task_type, title, message, action_url, run_at, rec_sec, status)| {
-                     ScheduledTaskItem {
-                         id: id.to_string(),
-                         course_id: cid.map(|u| u.to_string()).unwrap_or_default(),
-                         task_type,
-                         title,
-                         message,
-                         action_url,
-                         run_at,
-                         recurrence_interval_seconds: rec_sec.unwrap_or(0),
-                         status,
-                     }
-                 },
-             )
-             .collect();
-    
-         Ok(Response::new(ListScheduledTasksResponse { tasks }))
-     }
-    
-     #[tracing::instrument(skip(self, request))]
-     async fn cancel_scheduled_task(
-         &self,
-         request: Request<CancelScheduledTaskRequest>,
-     ) -> Result<Response<AckResponse>, Status> {
-         crate::telemetry::attach_parent_trace(request.metadata());
-         let req = request.into_inner();
-         let ctx = req.ctx.ok_or_else(|| Status::invalid_argument("Missing ctx"))?;
-         let tenant_id = Uuid::parse_str(&ctx.tenant_id)
-             .map_err(|_| Status::invalid_argument("Invalid tenant_id"))?;
-         let task_id = Uuid::parse_str(&req.task_id)
-             .map_err(|_| Status::invalid_argument("Invalid task_id"))?;
-    
-         sqlx::query(
+        )
+        .bind(tenant_id)
+        .bind(course_filter)
+        .fetch_all(&self.db)
+        .await
+        .map_err(|e| Status::internal(e.to_string()))?;
+
+        let tasks = rows
+            .into_iter()
+            .map(
+                |(id, cid, task_type, title, message, action_url, run_at, rec_sec, status)| {
+                    ScheduledTaskItem {
+                        id: id.to_string(),
+                        course_id: cid.map(|u| u.to_string()).unwrap_or_default(),
+                        task_type,
+                        title,
+                        message,
+                        action_url,
+                        run_at,
+                        recurrence_interval_seconds: rec_sec.unwrap_or(0),
+                        status,
+                    }
+                },
+            )
+            .collect();
+
+        Ok(Response::new(ListScheduledTasksResponse { tasks }))
+    }
+
+    #[tracing::instrument(skip(self, request))]
+    async fn cancel_scheduled_task(
+        &self,
+        request: Request<CancelScheduledTaskRequest>,
+    ) -> Result<Response<AckResponse>, Status> {
+        crate::telemetry::attach_parent_trace(request.metadata());
+        let req = request.into_inner();
+        let ctx = req
+            .ctx
+            .ok_or_else(|| Status::invalid_argument("Missing ctx"))?;
+        let tenant_id = Uuid::parse_str(&ctx.tenant_id)
+            .map_err(|_| Status::invalid_argument("Invalid tenant_id"))?;
+        let task_id = Uuid::parse_str(&req.task_id)
+            .map_err(|_| Status::invalid_argument("Invalid task_id"))?;
+
+        sqlx::query(
              "UPDATE scheduled_tasks SET status = 'CANCELLED' WHERE id = $1 AND tenant_id = $2 AND status = 'PENDING'",
          )
          .bind(task_id)
@@ -560,36 +593,35 @@ impl AnalyticsNotificationService for Arc<AppState> {
          .execute(&self.db)
          .await
          .map_err(|e| Status::internal(e.to_string()))?;
-    
-         Ok(Response::new(AckResponse { success: true }))
-     }
 
-     #[tracing::instrument(skip(self, request))]
-     async fn send_contact_inquiry(
-         &self,
-         request: Request<SendContactInquiryRequest>,
-     ) -> Result<Response<AckResponse>, Status> {
-         crate::telemetry::attach_parent_trace(request.metadata());
-         let req = request.into_inner();
-    
-         let support_email = std::env::var("SUPPORT_EMAIL")
-             .unwrap_or_else(|_| "support@binaq.local".into());
-    
-         let subject = format!("[Binaq {}] Inquiry from {}", req.topic, req.sender_name);
-         let heading = format!("New {} Inquiry", req.topic);
-         let body = format!(
-             "From: {} ({})\n\n{}",
-             req.sender_name, req.sender_email, req.message
-         );
-    
-         self.mailer
-             .send_notification_email(&support_email, &subject, &heading, &body, "/contact")
-             .await
-             .map_err(Status::internal)?;
-    
-         Ok(Response::new(AckResponse { success: true }))
-     }
+        Ok(Response::new(AckResponse { success: true }))
+    }
 
+    #[tracing::instrument(skip(self, request))]
+    async fn send_contact_inquiry(
+        &self,
+        request: Request<SendContactInquiryRequest>,
+    ) -> Result<Response<AckResponse>, Status> {
+        crate::telemetry::attach_parent_trace(request.metadata());
+        let req = request.into_inner();
+
+        let support_email =
+            std::env::var("SUPPORT_EMAIL").unwrap_or_else(|_| "support@binaq.local".into());
+
+        let subject = format!("[Binaq {}] Inquiry from {}", req.topic, req.sender_name);
+        let heading = format!("New {} Inquiry", req.topic);
+        let body = format!(
+            "From: {} ({})\n\n{}",
+            req.sender_name, req.sender_email, req.message
+        );
+
+        self.mailer
+            .send_notification_email(&support_email, &subject, &heading, &body, "/contact")
+            .await
+            .map_err(Status::internal)?;
+
+        Ok(Response::new(AckResponse { success: true }))
+    }
 }
 
 async fn insert_and_broadcast(
@@ -643,11 +675,20 @@ async fn run_rabbitmq_consumer(state: Arc<AppState>, amqp_url: String) {
 
     let queue_name = "analytics_notifications_queue";
     channel
-        .queue_declare(queue_name.into(), QueueDeclareOptions::default(), FieldTable::default())
+        .queue_declare(
+            queue_name.into(),
+            QueueDeclareOptions::default(),
+            FieldTable::default(),
+        )
         .await
         .expect("Failed to declare queue");
 
-    for key in ["learning.progress", "course.completed", "lesson.comment.created", "office_hours.booked",] {
+    for key in [
+        "learning.progress",
+        "course.completed",
+        "lesson.comment.created",
+        "office_hours.booked",
+    ] {
         channel
             .queue_bind(
                 queue_name.into(),
@@ -788,9 +829,13 @@ async fn run_rabbitmq_consumer(state: Arc<AppState>, amqp_url: String) {
                         }
                         "office_hours.booked" => {
                             if let Ok(inst_uuid) = Uuid::parse_str(&ev.instructor_id) {
-                                let title = format!("1-on-1 Office Hours Booked by {}", ev.student_name);
+                                let title =
+                                    format!("1-on-1 Office Hours Booked by {}", ev.student_name);
                                 let msg = if ev.agenda.is_empty() {
-                                    format!("Scheduled for {}. Join room: {}", ev.starts_at, ev.room_url)
+                                    format!(
+                                        "Scheduled for {}. Join room: {}",
+                                        ev.starts_at, ev.room_url
+                                    )
                                 } else {
                                     format!("Scheduled for {} — Topic: {}", ev.starts_at, ev.agenda)
                                 };
@@ -807,7 +852,9 @@ async fn run_rabbitmq_consumer(state: Arc<AppState>, amqp_url: String) {
                                 .await;
 
                                 // Auto-schedule 15-minute pre-session reminder for both student & instructor
-                                if let Ok(starts_dt) = chrono::DateTime::parse_from_rfc3339(&ev.starts_at) {
+                                if let Ok(starts_dt) =
+                                    chrono::DateTime::parse_from_rfc3339(&ev.starts_at)
+                                {
                                     let remind_at = starts_dt.with_timezone(&chrono::Utc)
                                         - chrono::Duration::minutes(15);
                                     let recipients = vec![user_id, inst_uuid];
@@ -887,4 +934,3 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracer_provider.shutdown()?;
     Ok(())
 }
-

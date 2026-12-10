@@ -1,0 +1,261 @@
+/* ==========================================================================
+   Binaq Learning Platform — Custom Keycloak 26 (PatternFly 5) Login Theme
+   ========================================================================== */
+
+:root {
+  color-scheme: light;
+  --pf-v5-global--primary-color--100: #4f46e5;
+  --pf-v5-global--primary-color--200: #4338ca;
+  --pf-v5-global--link--Color: #4f46e5;
+  --pf-v5-global--link--Color--hover: #4338ca;
+  --pf-v5-global--Color--100: #0f172a;
+  --pf-v5-global--Color--200: #475569;
+  --pf-v5-global--BorderColor--100: transparent;
+  --pf-v5-global--FontFamily--text: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+}
+
+/* Soft Indigo-to-Slate Radial Background (Matches Binaq Landing & Dashboard) */
+body,
+.pf-v5-c-login {
+  background-color: #f8fafc !important;
+  background-image: url("../img/bg-pattern.svg") !important;
+  background-repeat: no-repeat !important;
+  background-position: center top !important;
+  background-size: cover !important;
+  background-attachment: fixed !important;
+  color: #0f172a;
+  min-height: 100vh;
+}
+
+/* Override PatternFly 5's 2-column desktop grid ("main header") -> centered vertical stack */
+.pf-v5-c-login__container {
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: center !important;
+  justify-content: center !important;
+  grid-template-columns: 1fr !important;
+  grid-template-areas:
+    "header"
+    "main"
+    "footer" !important;
+  max-width: 480px !important;
+  width: 100% !important;
+  margin: 0 auto !important;
+  padding: 2.5rem 1rem !important;
+}
+
+/* Brand Header Logo (Centered above the card) */
+.pf-v5-c-login__header {
+  grid-area: header !important;
+  width: 100% !important;
+  margin-bottom: 1.5rem !important;
+  padding: 0 !important;
+  text-align: center !important;
+  display: flex !important;
+  justify-content: center !important;
+}
+
+#kc-header-wrapper {
+  display: block !important;
+  width: 210px;
+  height: 54px;
+  margin: 0 auto !important;
+  background: url("../img/binaq-logo-light.svg") no-repeat center center;
+  background-size: contain;
+  font-size: 0 !important;
+  color: transparent !important;
+  text-indent: -9999px;
+  overflow: hidden;
+}
+
+/* Main Login / Registration Card */
+.pf-v5-c-login__main {
+  grid-area: main !important;
+  background-color: #ffffff !important;
+  border: 1px solid #e2e8f0 !important;
+  border-radius: 16px !important;
+  box-shadow: 0 20px 25px -5px rgba(15, 23, 42, 0.06), 0 8px 10px -6px rgba(15, 23, 42, 0.04) !important;
+  width: 100% !important;
+  max-width: 440px !important;
+  margin: 0 auto !important;
+  overflow: hidden;
+}
+
+.pf-v5-c-login__main-header {
+  border-bottom: 1px solid #f1f5f9;
+  padding-bottom: 1.25rem !important;
+}
+
+.pf-v5-c-login__main-header .pf-v5-c-title {
+  font-weight: 800 !important;
+  letter-spacing: -0.02em;
+  color: #0f172a !important;
+}
+
+/* Form Labels & Borderless Inputs */
+.pf-v5-c-form__label-text {
+  font-size: 0.78rem !important;
+  font-weight: 700 !important;
+  color: #334155 !important;
+}
+
+.pf-v5-c-form-control {
+  --pf-v5-c-form-control--BorderRadius: 10px;
+  --pf-v5-c-form-control--BackgroundColor: #f1f5f9;
+  --pf-v5-c-form-control--BorderBottomColor: transparent;
+  --pf-v5-c-form-control--focus--BorderBottomColor: transparent;
+  --pf-v5-c-form-control--m-expanded--BorderBottomColor: transparent;
+  border: none !important;
+  outline: none !important;
+  box-shadow: none !important;
+  border-radius: 10px !important;
+  background-color: #f1f5f9 !important;
+  transition: background-color 0.15s ease;
+}
+
+.pf-v5-c-form-control:focus-within,
+.pf-v5-c-form-control:hover {
+  background-color: #e2e8f0 !important;
+  border: none !important;
+  outline: none !important;
+  box-shadow: none !important;
+}
+
+.pf-v5-c-form-control input,
+.pf-v5-c-form-control input:focus,
+.pf-v5-c-form-control input:focus-visible {
+  border: none !important;
+  outline: none !important;
+  box-shadow: none !important;
+  background-color: transparent !important;
+}
+
+.pf-v5-c-form-control::before,
+.pf-v5-c-form-control::after {
+  display: none !important;
+}
+
+/* Password Visibility Toggle ("Eye" Button) & Input Groups */
+.pf-v5-c-input-group {
+  background-color: transparent !important;
+  gap: 0.375rem;
+}
+
+.pf-v5-c-input-group__item,
+.pf-v5-c-input-group .pf-v5-c-button,
+.pf-v5-c-input-group .pf-v5-c-button.pf-m-control {
+  background-color: #f1f5f9 !important;
+  color: #475569 !important;
+  border: none !important;
+  outline: none !important;
+  border-radius: 10px !important;
+  box-shadow: none !important;
+}
+
+.pf-v5-c-input-group .pf-v5-c-button::after,
+.pf-v5-c-input-group .pf-v5-c-button.pf-m-control::after {
+  display: none !important;
+}
+
+.pf-v5-c-input-group .pf-v5-c-button:hover,
+.pf-v5-c-input-group .pf-v5-c-button.pf-m-control:hover {
+  background-color: #e2e8f0 !important;
+  color: #4f46e5 !important;
+}
+
+/* "Remember Me" Checkbox */
+.pf-v5-c-check__input,
+input[type="checkbox"] {
+  accent-color: #4f46e5 !important;
+  background-color: #ffffff !important;
+  border: 1px solid #cbd5e1 !important;
+  border-radius: 4px !important;
+  width: 1rem !important;
+  height: 1rem !important;
+  cursor: pointer;
+}
+
+.pf-v5-c-check__label {
+  color: #334155 !important;
+  font-size: 0.8125rem !important;
+  font-weight: 500 !important;
+}
+
+/* Primary Action Button ("Sign In", "Register", "Submit") */
+.pf-v5-c-button.pf-m-primary,
+#kc-login {
+  background-color: #4f46e5 !important;
+  border-color: #4f46e5 !important;
+  border-radius: 10px !important;
+  font-weight: 700 !important;
+  padding: 0.65rem 1.25rem !important;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+  transition: background-color 0.15s ease, transform 0.1s ease;
+}
+
+.pf-v5-c-button.pf-m-primary:hover,
+#kc-login:hover {
+  background-color: #4338ca !important;
+  border-color: #4338ca !important;
+}
+
+.pf-v5-c-button.pf-m-primary:active,
+#kc-login:active {
+  transform: translateY(1px);
+}
+
+/* Footer ("New user? Register") */
+.pf-v5-c-login__main-footer {
+  background-color: #f8fafc !important;
+  border-top: 1px solid #f1f5f9 !important;
+}
+
+.pf-v5-c-login__footer {
+  grid-area: footer !important;
+  width: 100% !important;
+  text-align: center !important;
+  color: #64748b !important;
+  font-size: 0.75rem !important;
+  margin-top: 1.25rem !important;
+}
+
+.pf-v5-c-form-control {
+  --pf-v5-c-form-control--BorderRadius: 10px;
+  --pf-v5-c-form-control--BackgroundColor: #f1f5f9;
+  --pf-v5-c-form-control--Color: #0f172a;
+  --pf-v5-c-form-control--placeholder--Color: #64748b;
+  --pf-v5-c-form-control--BorderBottomColor: transparent;
+  --pf-v5-c-form-control--focus--BorderBottomColor: transparent;
+  --pf-v5-c-form-control--m-expanded--BorderBottomColor: transparent;
+  border: none !important;
+  outline: none !important;
+  box-shadow: none !important;
+  border-radius: 10px !important;
+  background-color: #f1f5f9 !important;
+  color: #0f172a !important;
+  transition: background-color 0.15s ease;
+}
+
+.pf-v5-c-form-control input,
+.pf-v5-c-form-control input:focus,
+.pf-v5-c-form-control input:focus-visible,
+#username,
+#password,
+#firstName,
+#lastName,
+#email,
+#password-confirm {
+  color: #0f172a !important;
+  caret-color: #0f172a !important;
+  -webkit-text-fill-color: #0f172a !important;
+  border: none !important;
+  outline: none !important;
+  box-shadow: none !important;
+  background-color: transparent !important;
+}
+
+.pf-v5-c-form-control input::placeholder {
+  color: #64748b !important;
+  -webkit-text-fill-color: #64748b !important;
+  opacity: 1 !important;
+}

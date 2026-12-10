@@ -85,10 +85,12 @@ services:
       KC_HOSTNAME: http://localhost/auth
       KC_HOSTNAME_STRICT: "false"
       KC_PROXY_HEADERS: xforwarded
+      KEYCLOAK_SMTP_PASS: ${KEYCLOAK_SMTP_PASS:-}
     networks:
       - binaq-network
     volumes:
       - ./infra/keycloak/binaq-realm.json:/opt/keycloak/data/import/realm-export.json:ro
+      - ./infra/keycloak/themes:/opt/keycloak/themes:ro
     ports:
       - "8080:8080"
     depends_on:
@@ -196,6 +198,7 @@ services:
     environment:
       VAULT_ADDR: http://vault:8200
       VAULT_TOKEN: binaq-dev-root-token
+      SUPPORT_EMAIL: ${SUPPORT_EMAIL:-contact@adesua.io}
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
     depends_on:
       - postgres
@@ -323,14 +326,14 @@ services:
       - prometheus
       - tempo
 
-  mailpit:
-    image: axllent/mailpit:latest
-    container_name: binaq-mailpit
-    ports:
-      - "1025:1025"
-      - "8025:8025"
-    networks:
-      - binaq-network
+  # mailpit:
+  #   image: axllent/mailpit:latest
+  #   container_name: binaq-mailpit
+  #   ports:
+  #     - "1025:1025"
+  #     - "8025:8025"
+  #   networks:
+  #     - binaq-network
 
 
 

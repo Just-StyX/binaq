@@ -26,6 +26,8 @@ replay_pid*
 assets_qq/
 infra/keycloak/realm-export.json
 infra/vault/init-vault.sh
+infra/prod/.env.prod
+infra/prod/prod-init-vault.sh
 
 target/
 

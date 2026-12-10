@@ -55,12 +55,14 @@ services:
     container_name: binaq-coturn
     restart: unless-stopped
     network_mode: host
-    environment:
-      TURN_AUTH_SECRET: ${TURN_AUTH_SECRET}
     volumes:
       - ./infra/coturn/turnserver.conf:/etc/coturn/turnserver.conf:ro
       - caddy_data:/certs:ro
-    command: ["-c", "/etc/coturn/turnserver.conf"]
+    command:
+      - "-c"
+      - "/etc/coturn/turnserver.conf"
+      - "--static-auth-secret=${TURN_AUTH_SECRET}"
+      - "--external-ip=${PUBLIC_SERVER_IP}"
 
   postgres:
     image: pgvector/pgvector:pg17
@@ -103,9 +105,11 @@ services:
     restart: unless-stopped
     cap_add:
       - IPC_LOCK
+    command: server -config=/vault/config/vault.prod.hcl
     environment:
       VAULT_ADDR: http://127.0.0.1:8200
     volumes:
+      - ./infra/vault/vault.prod.hcl:/vault/config/vault.prod.hcl:ro
       - vault_data:/vault/file
     networks:
       - binaq-internal
@@ -120,11 +124,15 @@ services:
       KC_DB_URL: jdbc:postgresql://postgres:5432/binaq_keycloak
       KC_DB_USERNAME: ${POSTGRES_USER}
       KC_DB_PASSWORD: ${POSTGRES_PASSWORD}
+      KEYCLOAK_ADMIN: ${KEYCLOAK_ADMIN}
+      KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD}
+      KEYCLOAK_SMTP_PASS: ${KEYCLOAK_SMTP_PASS}
       KC_HOSTNAME: https://${DOMAIN}/auth
       KC_HOSTNAME_STRICT: "false"
       KC_PROXY_HEADERS: xforwarded
     volumes:
       - ./infra/keycloak/binaq-realm.json:/opt/keycloak/data/import/realm-export.json:ro
+      - ./infra/keycloak/themes:/opt/keycloak/themes:ro
     networks:
       - binaq-internal
     depends_on:
@@ -145,6 +153,21 @@ services:
       - postgres
       - rabbitmq
       - vault
+
+  code-runner:
+    image: ${REGISTRY}/binaq-code-runner:${IMAGE_TAG}
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:rw,exec,nosuid,size=256m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 1g
+    cpus: 1.0
+    networks:
+      - binaq-internal
 
   lxp-overlay:
     image: ${REGISTRY}/binaq-lxp-overlay:${IMAGE_TAG}
@@ -169,7 +192,7 @@ services:
       VAULT_ADDR: http://vault:8200
       VAULT_TOKEN: ${VAULT_TOKEN}
       PUBLIC_BASE_URL: https://${DOMAIN}
-      SUPPORT_EMAIL: ${SUPPORT_EMAIL}
+      SUPPORT_EMAIL: ${SUPPORT_EMAIL:-contact@adesua.io}
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
     networks:
       - binaq-internal
@@ -226,6 +249,8 @@ services:
       KC_ISSUER_URI: https://${DOMAIN}/auth/realms/binaq
       KC_JWK_SET_URI: http://keycloak:8080/auth/realms/binaq/protocol/openid-connect/certs
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      CODE_RUNNER_GRPC_TARGET: static://code-runner:50055
+      PUBLIC_BASE_URL: https://${DOMAIN}
     deploy:
       replicas: 2
     networks:

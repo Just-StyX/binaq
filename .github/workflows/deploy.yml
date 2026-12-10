@@ -1,0 +1,141 @@
+name: Build, Push & Deploy Binaq to Production
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+env:
+  REGISTRY: ghcr.io
+  OWNER: just-styx
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build-java-images:
+    name: Build & Push Spring Boot Images (Buildpacks)
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - name: edge-gateway
+            dir: services/edge-gateway
+            image: binaq-edge-gateway
+          - name: composition-layer
+            dir: services/composition-layer
+            image: binaq-composition-layer
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: gradle
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build & Push ${{ matrix.image }}
+        working-directory: ${{ matrix.dir }}
+        run: |
+          SHA_TAG="${GITHUB_SHA::7}"
+          FULL_IMAGE="${REGISTRY}/${OWNER}/${matrix.image}"
+          ./gradlew bootBuildImage \
+            --imageName="${FULL_IMAGE}:latest" \
+            --publishImage \
+            -PdockerRegistryUsername="${{ github.actor }}" \
+            -PdockerRegistryPassword="${{ secrets.GITHUB_TOKEN }}" || true
+          docker tag "${FULL_IMAGE}:latest" "${FULL_IMAGE}:${SHA_TAG}"
+          docker push "${FULL_IMAGE}:latest"
+          docker push "${FULL_IMAGE}:${SHA_TAG}"
+
+  build-docker-images:
+    name: Build & Push Docker Images (Rust, Go, Angular)
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: binaq-angular-builder
+            context: ./web/binaq-ui
+            dockerfile: ./web/binaq-ui/Dockerfile
+          - image: binaq-lms-core
+            context: .
+            dockerfile: ./services/lms-core-service/Dockerfile
+          - image: binaq-lxp-overlay
+            context: .
+            dockerfile: ./services/lxp-overlay-service/Dockerfile
+          - image: binaq-analytics-notification
+            context: .
+            dockerfile: ./services/analytics-notification-service/Dockerfile
+          - image: binaq-media-server
+            context: .
+            dockerfile: ./services/media-server-service/Dockerfile
+          - image: binaq-code-runner
+            context: .
+            dockerfile: ./services/code-runner-service/Dockerfile
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build & Push ${{ matrix.image }}
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.dockerfile }}
+          push: true
+          tags: |
+            ${{ env.REGISTRY }}/${{ env.OWNER }}/${{ matrix.image }}:latest
+            ${{ env.REGISTRY }}/${{ env.OWNER }}/${{ matrix.image }}:${{ github.sha }}
+          cache-from: type=gha,scope=${{ matrix.image }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.image }}
+
+  deploy-to-vps:
+    name: Deploy to Production VPS (binaq.org)
+    needs: [build-java-images, build-docker-images]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Pull Latest Images & Restart Containers via SSH
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          port: ${{ secrets.VPS_PORT || 22 }}
+          script: |
+            set -euo pipefail
+            cd "${{ secrets.VPS_APP_DIR }}"
+
+            # Sync latest infra/config files (Caddyfile, nginx, realm, compose)
+            git fetch origin main
+            git reset --hard origin/main
+
+            # Log in to GHCR on the VPS and pull newly built images
+            echo "${{ secrets.GHCR_READ_TOKEN }}" | docker login ghcr.io -u "${{ env.OWNER }}" --password-stdin
+            docker compose -f infra/prod/docker-compose.prod.yml --env-file .env.prod pull
+
+            # Re-run angular-builder so the shared static volume gets the new frontend bundle
+            docker compose -f infra/prod/docker-compose.prod.yml --env-file .env.prod up -d --force-recreate angular-builder
+
+            # Rolling restart of updated services without touching stateful data volumes
+            docker compose -f infra/prod/docker-compose.prod.yml --env-file .env.prod up -d --remove-orphans
+
+            # Prune dangling old images to keep VPS disk clean
+            docker image prune -f

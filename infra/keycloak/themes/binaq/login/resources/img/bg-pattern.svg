@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="900" viewBox="0 0 1440 900" fill="none">
+  <defs>
+    <pattern id="binaq-dots" x="0" y="0" width="28" height="28" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1.25" fill="#6366f1" fill-opacity="0.16"/>
+    </pattern>
+    <radialGradient id="glow-top" cx="50%" cy="0%" r="70%">
+      <stop offset="0%" stop-color="#818cf8" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#f8fafc" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glow-bottom" cx="85%" cy="90%" r="55%">
+      <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#f8fafc" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1440" height="900" fill="url(#glow-top)"/>
+  <rect width="1440" height="900" fill="url(#glow-bottom)"/>
+  <rect width="1440" height="900" fill="url(#binaq-dots)"/>
+  <path d="M-80 760 C 320 640, 620 860, 1020 720 C 1240 640, 1380 680, 1520 620" stroke="#4f46e5" stroke-opacity="0.10" stroke-width="2" fill="none"/>
+  <path d="M-80 800 C 340 680, 640 900, 1040 760 C 1260 680, 1400 720, 1520 660" stroke="#0ea5e9" stroke-opacity="0.10" stroke-width="2" fill="none"/>
+</svg>

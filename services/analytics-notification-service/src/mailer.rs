@@ -1,8 +1,8 @@
 use crate::vault::ServiceSecrets;
 use lettre::{
-    message::{header::ContentType, Mailbox},
-    transport::smtp::authentication::Credentials,
     AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor,
+    message::{Mailbox, header::ContentType},
+    transport::smtp::authentication::Credentials,
 };
 
 #[derive(Clone)]
@@ -19,18 +19,20 @@ impl Mailer {
         let transport = match (&secrets.smtp_user, &secrets.smtp_pass) {
             (Some(user), Some(pass)) => {
                 let creds = Credentials::new(user.clone(), pass.clone());
-                AsyncSmtpTransport::<Tokio1Executor>::starttls_relay(&secrets.smtp_host)?
-                    .port(secrets.smtp_port)
-                    .credentials(creds)
-                    .build()
+                let builder = if secrets.smtp_port == 465 {
+                    AsyncSmtpTransport::<Tokio1Executor>::relay(&secrets.smtp_host)?
+                } else {
+                    AsyncSmtpTransport::<Tokio1Executor>::starttls_relay(&secrets.smtp_host)?
+                };
+                builder.port(secrets.smtp_port).credentials(creds).build()
             }
             _ => AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous(&secrets.smtp_host)
                 .port(secrets.smtp_port)
                 .build(),
         };
 
-        let public_base_url = std::env::var("PUBLIC_BASE_URL")
-            .unwrap_or_else(|_| "http://localhost".into());
+        let public_base_url =
+            std::env::var("PUBLIC_BASE_URL").unwrap_or_else(|_| "http://localhost".into());
 
         Ok(Self {
             transport,
@@ -54,7 +56,11 @@ impl Mailer {
         let full_link = if action_path.starts_with("http") {
             action_path.to_string()
         } else {
-            format!("{}{}", self.public_base_url.trim_end_matches('/'), action_path)
+            format!(
+                "{}{}",
+                self.public_base_url.trim_end_matches('/'),
+                action_path
+            )
         };
 
         let html = format!(

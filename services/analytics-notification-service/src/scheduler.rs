@@ -1,4 +1,4 @@
-use crate::{insert_and_broadcast, AppState};
+use crate::{AppState, insert_and_broadcast};
 use std::{sync::Arc, time::Duration};
 use uuid::Uuid;
 
@@ -112,7 +112,13 @@ async fn process_due_tasks(state: &Arc<AppState>) -> Result<(), sqlx::Error> {
         for email in &emails_to_send {
             if let Err(e) = state
                 .mailer
-                .send_notification_email(email, &title, &title, &message, &action_path_or_default(&action_url))
+                .send_notification_email(
+                    email,
+                    &title,
+                    &title,
+                    &message,
+                    &action_path_or_default(&action_url),
+                )
                 .await
             {
                 tracing::warn!("Failed sending scheduled email to {}: {}", email, e);

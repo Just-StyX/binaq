@@ -79,7 +79,7 @@ pub async fn load_secrets(
         .map(String::as_str)
         .unwrap_or("5672");
 
-        let smtp_host = secrets
+    let smtp_host = secrets
         .get("smtp-host")
         .map(String::as_str)
         .unwrap_or("mailpit")
@@ -108,5 +108,4 @@ pub async fn load_secrets(
         smtp_user,
         smtp_pass,
     })
-
 }

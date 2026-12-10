@@ -1,12 +1,17 @@
 package webrtc
 
 import (
+	"crypto/hmac"
+	"crypto/sha1"
+	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"log"
 	"net"
 	"net/http"
+	"os"
+	"strings"
 	"sync"
-	"fmt"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -72,20 +77,26 @@ type RoomManager struct {
 }
 
 type SignalMessage struct {
-	Type         string                     `json:"type"` // "offer", "answer", "candidate", "chat", "peers", "peer-left"
+	Type         string                     `json:"type"` // "offer", "answer", "candidate", "chat", "peers", "peer-left", "ice-config"
 	UserID       string                     `json:"userId,omitempty"`
 	Username     string                     `json:"username,omitempty"`
 	Text         string                     `json:"text,omitempty"`
 	Timestamp    string                     `json:"timestamp,omitempty"`
 	Participants map[string]string          `json:"participants,omitempty"`
+	ICEServers   []webrtc.ICEServer         `json:"iceServers,omitempty"`
 	SDP          *webrtc.SessionDescription `json:"sdp,omitempty"`
 	Candidate    *webrtc.ICECandidateInit   `json:"candidate,omitempty"`
 }
 
 func NewRoomManager() *RoomManager {
+	externalIP := strings.TrimSpace(os.Getenv("WEBRTC_PUBLIC_IP"))
+	if externalIP == "" {
+		externalIP = "127.0.0.1"
+	}
+
 	settingEngine := webrtc.SettingEngine{}
 	_ = settingEngine.SetICEAddressRewriteRules(webrtc.ICEAddressRewriteRule{
-		External:        []string{"127.0.0.1"},
+		External:        []string{externalIP},
 		AsCandidateType: webrtc.ICECandidateTypeHost,
 		Mode:            webrtc.ICEAddressRewriteReplace,
 	})
@@ -161,7 +172,6 @@ func (ps *PeerSession) TriggerRenegotiation() {
 	}
 }
 
-
 func (rm *RoomManager) GetOrCreateRoom(sessionID string) *Room {
 	rm.mu.RLock()
 	room, exists := rm.rooms[sessionID]
@@ -200,6 +210,38 @@ func (ps *PeerSession) FlushPendingOffer() {
 	}
 }
 
+func buildICEServers(userID string) []webrtc.ICEServer {
+	servers := []webrtc.ICEServer{
+		{URLs: []string{"stun:stun.l.google.com:19302"}},
+	}
+
+	turnURL := strings.TrimSpace(os.Getenv("TURN_SERVER_URL"))
+	turnSecret := strings.TrimSpace(os.Getenv("TURN_AUTH_SECRET"))
+	if turnURL != "" && turnSecret != "" {
+		expiry := time.Now().Add(12 * time.Hour).Unix()
+		username := fmt.Sprintf("%d:%s", expiry, userID)
+
+		mac := hmac.New(sha1.New, []byte(turnSecret))
+		mac.Write([]byte(username))
+		credential := base64.StdEncoding.EncodeToString(mac.Sum(nil))
+
+		urls := []string{turnURL}
+		if strings.HasPrefix(turnURL, "turns:") {
+			plainTurn := strings.Replace(turnURL, "turns:", "turn:", 1)
+			plainTurn = strings.Replace(plainTurn, ":5349", ":3478", 1)
+			plainTurn = strings.Replace(plainTurn, "?transport=tcp", "?transport=udp", 1)
+			urls = append(urls, plainTurn)
+		}
+
+		servers = append(servers, webrtc.ICEServer{
+			URLs:       urls,
+			Username:   username,
+			Credential: credential,
+		})
+	}
+	return servers
+}
+
 func (rm *RoomManager) HandleSignalingWS(w http.ResponseWriter, r *http.Request) {
 	if rm.Verifier == nil {
 		http.Error(w, "Auth verifier not configured", http.StatusInternalServerError)
@@ -235,7 +277,10 @@ func (rm *RoomManager) HandleSignalingWS(w http.ResponseWriter, r *http.Request)
 	}
 	defer conn.Close()
 
-	pc, err := rm.api.NewPeerConnection(webrtc.Configuration{})
+	iceServers := buildICEServers(userID)
+	pc, err := rm.api.NewPeerConnection(webrtc.Configuration{
+		ICEServers: iceServers,
+	})
 	if err != nil {
 		log.Printf("Failed to create PeerConnection: %v", err)
 		return
@@ -252,6 +297,10 @@ func (rm *RoomManager) HandleSignalingWS(w http.ResponseWriter, r *http.Request)
 		PC:       pc,
 		Conn:     conn,
 	}
+	session.SendJSON(SignalMessage{
+		Type:       "ice-config",
+		ICEServers: iceServers,
+	})
 
 	pingDone := make(chan struct{})
 	defer close(pingDone)
@@ -494,444 +543,3 @@ func (rm *RoomManager) readSignalingLoop(
 	}
 }
 
-
-
-// package webrtc
-// 
-// import (
-// 	"encoding/json"
-// 	"fmt"
-// 	"io"
-// 	"log"
-// 	"net/http"
-// 	"strings"
-// 	"sync"
-// 	"time"
-// 
-// 	"github.com/gorilla/websocket"
-// 	"github.com/pion/rtcp"
-// 	"github.com/pion/webrtc/v4"
-// 
-// 	"binaq/media-server/internal/auth"
-// )
-// 
-// var upgrader = websocket.Upgrader{
-// 	CheckOrigin: func(r *http.Request) bool { return true },
-// }
-// 
-// type SignalMessage struct {
-// 	Type         string                     `json:"type"`
-// 	UserID       string                     `json:"userId,omitempty"`
-// 	Username     string                     `json:"username,omitempty"`
-// 	Text         string                     `json:"text,omitempty"`
-// 	Timestamp    string                     `json:"timestamp,omitempty"`
-// 	Participants map[string]string          `json:"participants,omitempty"`
-// 	SDP          *webrtc.SessionDescription `json:"sdp,omitempty"`
-// 	Candidate    *webrtc.ICECandidateInit   `json:"candidate,omitempty"`
-// }
-// 
-// type Peer struct {
-// 	UserID   string
-// 	Username string
-// 	PC       *webrtc.PeerConnection
-// 	WS       *websocket.Conn
-// 	writeMu  sync.Mutex
-// }
-// 
-// func (p *Peer) SendJSON(msg SignalMessage) {
-// 	p.writeMu.Lock()
-// 	defer p.writeMu.Unlock()
-// 	_ = p.WS.WriteJSON(msg)
-// }
-// 
-// type Room struct {
-// 	ID           string
-// 	mu           sync.RWMutex
-// 	Peers        map[string]*Peer
-// 	Participants map[string]string
-// 	Tracks       map[string]*webrtc.TrackLocalStaticRTP
-// 	SourcePCs    map[string]*webrtc.PeerConnection
-// 	SourceSSRCs  map[string]webrtc.SSRC
-// }
-// 
-// func NewRoom(id string) *Room {
-// 	return &Room{
-// 		ID:           id,
-// 		Peers:        make(map[string]*Peer),
-// 		Participants: make(map[string]string),
-// 		Tracks:       make(map[string]*webrtc.TrackLocalStaticRTP),
-// 		SourcePCs:    make(map[string]*webrtc.PeerConnection),
-// 		SourceSSRCs:  make(map[string]webrtc.SSRC),
-// 	}
-// }
-// 
-// func (r *Room) BroadcastJSON(msg SignalMessage) {
-// 	r.mu.RLock()
-// 	peers := make([]*Peer, 0, len(r.Peers))
-// 	for _, p := range r.Peers {
-// 		peers = append(peers, p)
-// 	}
-// 	r.mu.RUnlock()
-// 
-// 	for _, p := range peers {
-// 		p.SendJSON(msg)
-// 	}
-// }
-// 
-// func (r *Room) BroadcastParticipants() {
-// 	r.mu.RLock()
-// 	snapshot := make(map[string]string, len(r.Participants))
-// 	for k, v := range r.Participants {
-// 		snapshot[k] = v
-// 	}
-// 	r.mu.RUnlock()
-// 
-// 	r.BroadcastJSON(SignalMessage{
-// 		Type:         "peers",
-// 		Participants: snapshot,
-// 	})
-// }
-// 
-// func (r *Room) RequestAllKeyframes() {
-// 	r.mu.RLock()
-// 	type target struct {
-// 		pc   *webrtc.PeerConnection
-// 		ssrc webrtc.SSRC
-// 	}
-// 	targets := make([]target, 0, len(r.SourceSSRCs))
-// 	for key, ssrc := range r.SourceSSRCs {
-// 		if pc, ok := r.SourcePCs[key]; ok && pc != nil {
-// 			targets = append(targets, target{pc: pc, ssrc: ssrc})
-// 		}
-// 	}
-// 	r.mu.RUnlock()
-// 
-// 	for _, t := range targets {
-// 		_ = t.pc.WriteRTCP([]rtcp.Packet{
-// 			&rtcp.PictureLossIndication{MediaSSRC: uint32(t.ssrc)},
-// 		})
-// 	}
-// }
-// 
-// func (r *Room) SyncTracksToAllPeers() {
-// 	r.mu.RLock()
-// 	peers := make([]*Peer, 0, len(r.Peers))
-// 	for _, p := range r.Peers {
-// 		peers = append(peers, p)
-// 	}
-// 	tracks := make(map[string]*webrtc.TrackLocalStaticRTP, len(r.Tracks))
-// 	for k, tr := range r.Tracks {
-// 		tracks[k] = tr
-// 	}
-// 	r.mu.RUnlock()
-// 
-// 	for _, p := range peers {
-// 		if p.PC.SignalingState() != webrtc.SignalingStateStable {
-// 			continue
-// 		}
-// 
-// 		existingTrackIDs := make(map[string]bool)
-// 		for _, sender := range p.PC.GetSenders() {
-// 			if sender.Track() != nil {
-// 				existingTrackIDs[sender.Track().ID()] = true
-// 			}
-// 		}
-// 
-// 		changed := false
-// 		for key, localTrack := range tracks {
-// 			// Do not echo a user's own track back to themselves
-// 			if strings.HasPrefix(key, p.UserID+"_") {
-// 				continue
-// 			}
-// 			if !existingTrackIDs[localTrack.ID()] {
-// 				if _, err := p.PC.AddTrack(localTrack); err == nil {
-// 					changed = true
-// 				}
-// 			}
-// 		}
-// 
-// 		if changed {
-// 			offer, err := p.PC.CreateOffer(nil)
-// 			if err != nil {
-// 				continue
-// 			}
-// 			if err := p.PC.SetLocalDescription(offer); err != nil {
-// 				continue
-// 			}
-// 			p.SendJSON(SignalMessage{
-// 				Type: "offer",
-// 				SDP:  &offer,
-// 			})
-// 		}
-// 	}
-// }
-// 
-// type RoomManager struct {
-// 	mu       sync.RWMutex
-// 	rooms    map[string]*Room
-// 	Verifier *auth.Verifier
-// }
-// 
-// func NewRoomManager() *RoomManager {
-// 	return &RoomManager{
-// 		rooms: make(map[string]*Room),
-// 	}
-// }
-// 
-// func (rm *RoomManager) getOrCreateRoom(sessionID string) *Room {
-// 	rm.mu.Lock()
-// 	defer rm.mu.Unlock()
-// 	room, ok := rm.rooms[sessionID]
-// 	if !ok {
-// 		room = NewRoom(sessionID)
-// 		rm.rooms[sessionID] = room
-// 	}
-// 	return room
-// }
-// 
-// func (rm *RoomManager) CreateRoom(sessionID, tenantID, courseID string) *Room {
-// 	return rm.getOrCreateRoom(sessionID)
-// }
-// 
-// func (rm *RoomManager) HandleSignalingWS(w http.ResponseWriter, r *http.Request) {
-// 	sessionID := r.URL.Query().Get("session_id")
-// 	if sessionID == "" {
-// 		sessionID = "room-101"
-// 	}
-// 
-// 	claims, err := rm.Verifier.VerifyRequest(r)
-// 	if err != nil {
-// 		http.Error(w, "Unauthorized: "+err.Error(), http.StatusUnauthorized)
-// 		return
-// 	}
-// 
-// 	userID := claims.UserID
-// 	username := claims.Username
-// 	if username == "" {
-// 		username = userID
-// 	}
-// 	isModerator := claims.HasRole("INSTRUCTOR") || claims.HasRole("ADMIN") || claims.HasRole("ADMINISTRATION")
-// 
-// 	wsConn, err := upgrader.Upgrade(w, r, nil)
-// 	if err != nil {
-// 		log.Printf("WebSocket upgrade failed: %v", err)
-// 		return
-// 	}
-// 
-// 	pc, err := webrtc.NewPeerConnection(webrtc.Configuration{})
-// 	if err != nil {
-// 		_ = wsConn.Close()
-// 		return
-// 	}
-// 
-// 	peer := &Peer{
-// 		UserID:   userID,
-// 		Username: username,
-// 		PC:       pc,
-// 		WS:       wsConn,
-// 	}
-// 
-// 	room := rm.getOrCreateRoom(sessionID)
-// 	room.mu.Lock()
-// 	room.Peers[userID] = peer
-// 	room.Participants[userID] = username
-// 	room.mu.Unlock()
-// 
-// 	room.BroadcastParticipants()
-// 
-// 	defer func() {
-// 		room.mu.Lock()
-// 		delete(room.Peers, userID)
-// 		delete(room.Participants, userID)
-// 
-// 		var departedTracks []*webrtc.TrackLocalStaticRTP
-// 		for key, tr := range room.Tracks {
-// 			if strings.HasPrefix(key, userID+"_") {
-// 				departedTracks = append(departedTracks, tr)
-// 				delete(room.Tracks, key)
-// 				delete(room.SourcePCs, key)
-// 				delete(room.SourceSSRCs, key)
-// 			}
-// 		}
-// 
-// 		for _, other := range room.Peers {
-// 			for _, sender := range other.PC.GetSenders() {
-// 				if sender.Track() == nil {
-// 					continue
-// 				}
-// 				for _, dep := range departedTracks {
-// 					if sender.Track().ID() == dep.ID() {
-// 						_ = other.PC.RemoveTrack(sender)
-// 					}
-// 				}
-// 			}
-// 		}
-// 		room.mu.Unlock()
-// 
-// 		room.BroadcastParticipants()
-// 		room.BroadcastJSON(SignalMessage{Type: "peer-left", UserID: userID})
-// 		room.SyncTracksToAllPeers()
-// 		_ = pc.Close()
-// 		_ = wsConn.Close()
-// 	}()
-// 
-// 	pc.OnICECandidate(func(c *webrtc.ICECandidate) {
-// 		if c == nil {
-// 			return
-// 		}
-// 		init := c.ToJSON()
-// 		peer.SendJSON(SignalMessage{
-// 			Type:      "candidate",
-// 			Candidate: &init,
-// 		})
-// 	})
-// 
-// 	pc.OnTrack(func(remoteTrack *webrtc.TrackRemote, receiver *webrtc.RTPReceiver) {
-// 		kindStr := remoteTrack.Kind().String()
-// 		trackKey := fmt.Sprintf("%s_%s", userID, kindStr)
-// 		trackID := fmt.Sprintf("%s_%s_%d", userID, kindStr, time.Now().UnixNano())
-// 
-// 		localTrack, err := webrtc.NewTrackLocalStaticRTP(
-// 			remoteTrack.Codec().RTPCodecCapability,
-// 			trackID,
-// 			userID, // Stream ID equals publisher's userID
-// 		)
-// 		if err != nil {
-// 			log.Printf("Failed to create local RTP track: %v", err)
-// 			return
-// 		}
-// 
-// 		room.mu.Lock()
-// 		if oldTrack, exists := room.Tracks[trackKey]; exists {
-// 			for _, other := range room.Peers {
-// 				if other.UserID == userID {
-// 					continue
-// 				}
-// 				for _, sender := range other.PC.GetSenders() {
-// 					if sender.Track() != nil && sender.Track().ID() == oldTrack.ID() {
-// 						_ = other.PC.RemoveTrack(sender)
-// 					}
-// 				}
-// 			}
-// 		}
-// 		room.Tracks[trackKey] = localTrack
-// 		room.SourcePCs[trackKey] = pc
-// 		room.SourceSSRCs[trackKey] = remoteTrack.SSRC()
-// 		room.mu.Unlock()
-// 
-// 		room.SyncTracksToAllPeers()
-// 		room.RequestAllKeyframes()
-// 
-// 		buf := make([]byte, 1500)
-// 		for {
-// 			n, _, readErr := remoteTrack.Read(buf)
-// 			if readErr != nil {
-// 				if readErr != io.EOF {
-// 					log.Printf("RTP read closed for %s: %v", trackKey, readErr)
-// 				}
-// 				return
-// 			}
-// 			if _, writeErr := localTrack.Write(buf[:n]); writeErr != nil {
-// 				return
-// 			}
-// 		}
-// 	})
-// 
-// 	// Sync any already-active speakers in the room to this newly joined peer
-// 	go func() {
-// 		time.Sleep(250 * time.Millisecond)
-// 		room.SyncTracksToAllPeers()
-// 		room.RequestAllKeyframes()
-// 	}()
-// 
-// 	for {
-// 		_, raw, err := wsConn.ReadMessage()
-// 		if err != nil {
-// 			break
-// 		}
-// 
-// 		var msg SignalMessage
-// 		if err := json.Unmarshal(raw, &msg); err != nil {
-// 			continue
-// 		}
-// 
-// 		switch msg.Type {
-// 		case "offer":
-// 			if msg.SDP == nil {
-// 				continue
-// 			}
-// 			if err := pc.SetRemoteDescription(*msg.SDP); err != nil {
-// 				log.Printf("SetRemoteDescription error: %v", err)
-// 				continue
-// 			}
-// 			answer, err := pc.CreateAnswer(nil)
-// 			if err != nil {
-// 				continue
-// 			}
-// 			if err := pc.SetLocalDescription(answer); err != nil {
-// 				continue
-// 			}
-// 			peer.SendJSON(SignalMessage{
-// 				Type: "answer",
-// 				SDP:  &answer,
-// 			})
-// 			room.SyncTracksToAllPeers()
-// 
-// 		case "answer":
-// 			if msg.SDP != nil {
-// 				_ = pc.SetRemoteDescription(*msg.SDP)
-// 			}
-// 
-// 		case "candidate":
-// 			if msg.Candidate != nil {
-// 				_ = pc.AddICECandidate(*msg.Candidate)
-// 			}
-// 
-// 		case "chat":
-// 			if strings.TrimSpace(msg.Text) == "" {
-// 				continue
-// 			}
-// 			room.BroadcastJSON(SignalMessage{
-// 				Type:      "chat",
-// 				UserID:    userID,
-// 				Username:  username,
-// 				Text:      strings.TrimSpace(msg.Text),
-// 				Timestamp: time.Now().Format("15:04"),
-// 			})
-// 
-// 		case "mute-peer":
-// 			if !isModerator || msg.UserID == "" {
-// 				continue
-// 			}
-// 			room.mu.RLock()
-// 			target, ok := room.Peers[msg.UserID]
-// 			room.mu.RUnlock()
-// 			if ok {
-// 				target.SendJSON(SignalMessage{
-// 					Type:   "force-mute",
-// 					UserID: userID,
-// 				})
-// 			}
-// 
-// 		case "camera-off", "camera-on", "screen-share-started", "screen-share-stopped":
-// 			relay := SignalMessage{
-// 				Type:     msg.Type,
-// 				UserID:   userID,
-// 				Username: username,
-// 			}
-// 			room.mu.RLock()
-// 			for peerID, p := range room.Peers {
-// 				if peerID != userID {
-// 					p.SendJSON(relay)
-// 				}
-// 			}
-// 			room.mu.RUnlock()
-// 			if msg.Type == "camera-on" || msg.Type == "screen-share-started" {
-// 				room.RequestAllKeyframes()
-// 			}
-// 
-// 		case "request-keyframe":
-// 			room.RequestAllKeyframes()
-// 		}
-// 	}
-// }

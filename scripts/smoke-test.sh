@@ -232,8 +232,10 @@ curl -fsS "${BASE_URL}/api/v1/analytics/overview?days=14" \
   -H "Authorization: Bearer ${INST_TOKEN}" | grep -q '"totalLessonsCompleted"'
 echo "  -> OK: Notifications consumed from RabbitMQ, mark-all-read & Cohort Analytics verified"
 
-# 11. Verify Email Preferences, Scheduled Reminders & Mailpit Delivery
-echo "[11/15] Verifying Email Preferences, Scheduled Reminders & Mailpit SMTP delivery..."
+# 11. Verify Email Preferences, Scheduled Reminders & Hostinger SMTP Delivery
+echo "[11/16] Verifying Email Preferences, Scheduled Reminders & Hostinger SMTP delivery..."
+SMOKE_TEST_EMAIL="${SMOKE_TEST_EMAIL:-contact@adesua.io}"
+
 curl -fsS -X PUT "${BASE_URL}/api/v1/notifications/preferences" \
   -b "${STUD_COOKIES}" \
   -H "Authorization: Bearer ${STUD_TOKEN}" \
@@ -244,7 +246,7 @@ curl -fsS -X PUT "${BASE_URL}/api/v1/notifications/preferences" \
 PAST_ISO=$(python3 -c "from datetime import datetime, timezone, timedelta; print((datetime.now(timezone.utc) - timedelta(seconds=5)).strftime('%Y-%m-%dT%H:%M:%SZ'))")
 FUTURE_ISO=$(python3 -c "from datetime import datetime, timezone, timedelta; print((datetime.now(timezone.utc) + timedelta(hours=2)).strftime('%Y-%m-%dT%H:%M:%SZ'))")
 
-curl -fsS -X POST "${BASE_URL}/api/v1/notifications/schedules" \
+DUE_TASK_ID=$(curl -fsS -X POST "${BASE_URL}/api/v1/notifications/schedules" \
   -b "${INST_COOKIES}" \
   -H "Authorization: Bearer ${INST_TOKEN}" \
   -H "X-XSRF-TOKEN: ${INST_XSRF}" \
@@ -253,13 +255,13 @@ curl -fsS -X POST "${BASE_URL}/api/v1/notifications/schedules" \
     \"courseId\":\"${COURSE_ID}\",
     \"taskType\":\"LIVE_CLASS_REMINDER\",
     \"title\":\"Smoke Test Live Session Reminder\",
-    \"message\":\"Automated reminder test\",
+    \"message\":\"Automated Hostinger SMTP reminder test\",
     \"actionUrl\":\"/live/course-${COURSE_ID}\",
-    \"recipientEmails\":[\"smoke-recipient@binaq.local\"],
+    \"recipientEmails\":[\"${SMOKE_TEST_EMAIL}\"],
     \"recipientUserIds\":[],
     \"runAtIso\":\"${PAST_ISO}\",
     \"recurrenceIntervalSeconds\":0
-  }" > /dev/null
+  }" | python3 -c "import sys,json; print(json.load(sys.stdin)['id'])")
 
 FUTURE_TASK_ID=$(curl -fsS -X POST "${BASE_URL}/api/v1/notifications/schedules" \
   -b "${INST_COOKIES}" \
@@ -272,7 +274,7 @@ FUTURE_TASK_ID=$(curl -fsS -X POST "${BASE_URL}/api/v1/notifications/schedules" 
     \"title\":\"Future Cancellable Reminder\",
     \"message\":\"Will be cancelled\",
     \"actionUrl\":\"/courses/${COURSE_ID}\",
-    \"recipientEmails\":[\"smoke-recipient@binaq.local\"],
+    \"recipientEmails\":[\"${SMOKE_TEST_EMAIL}\"],
     \"recipientUserIds\":[],
     \"runAtIso\":\"${FUTURE_ISO}\",
     \"recurrenceIntervalSeconds\":0
@@ -283,20 +285,33 @@ curl -fsS -X DELETE "${BASE_URL}/api/v1/notifications/schedules/${FUTURE_TASK_ID
   -H "Authorization: Bearer ${INST_TOKEN}" \
   -H "X-XSRF-TOKEN: ${INST_XSRF}" > /dev/null
 
-MAILPIT_OK=0
-for i in $(seq 1 9); do
-  if curl -fsS "http://localhost:8025/api/v1/messages" | grep -q "Smoke Test Live Session Reminder"; then
-    MAILPIT_OK=1
+# Wait up to 24s for the 15s background scheduler tick to send via Hostinger SMTP & mark COMPLETED without error
+SMTP_OK=0
+for i in $(seq 1 12); do
+  TASK_RESULT=$(docker exec binaq-postgres psql -U binaq_admin -d binaq_analytics -t -A -c \
+    "SELECT status || '|' || COALESCE(last_error, '') FROM scheduled_tasks WHERE id = '${DUE_TASK_ID}';")
+  if [[ "${TASK_RESULT}" == "COMPLETED|" ]]; then
+    SMTP_OK=1
     break
+  elif [[ "${TASK_RESULT}" == COMPLETED\|* ]]; then
+    echo "  -> FAIL: Hostinger SMTP delivery error: ${TASK_RESULT#COMPLETED|}"
+    exit 1
   fi
   sleep 2
 done
 
-if [[ "${MAILPIT_OK}" != "1" ]]; then
-  echo "  -> FAIL: Scheduled email did not arrive in Mailpit within 18s"
+if [[ "${SMTP_OK}" != "1" ]]; then
+  echo "  -> FAIL: Scheduled task did not complete Hostinger SMTP delivery within 24s (state: ${TASK_RESULT:-UNKNOWN})"
   exit 1
 fi
-echo "  -> OK: Email preferences saved, scheduler executed due task, Mailpit received email & future task cancelled"
+
+# Also verify synchronous public contact form delivery via Hostinger SMTP
+curl -fsS -X POST "${BASE_URL}/api/v1/public/contact" \
+  -H "Content-Type: application/json" \
+  -d "{\"name\":\"Smoke Test\",\"email\":\"${SMOKE_TEST_EMAIL}\",\"topic\":\"SUPPORT\",\"message\":\"Automated Hostinger SMTP contact test\"}" \
+  | grep -q '"success":true'
+
+echo "  -> OK: Email preferences saved, Hostinger SMTP delivered scheduled reminder & contact inquiry to ${SMOKE_TEST_EMAIL}"
 
 # 12. Verify 1-on-1 Office Hours Slot Creation, Booking, Double-Book Conflict & Cancellation
 echo "[12/15] Verifying 1-on-1 Office Hours booking & conflict protection..."
