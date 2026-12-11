@@ -342,7 +342,7 @@ services:
     image: grafana/tempo:2.6.1
     container_name: binaq-tempo
     restart: unless-stopped
-    command: ["-config.file=/etc/tempo.yaml"]
+    command: ["-config.file=/etc/observability/tempo.yaml"]
     volumes:
       - ../observability:/etc/observability:ro
       - tempo_data:/tmp/tempo
