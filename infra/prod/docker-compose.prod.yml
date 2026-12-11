@@ -344,7 +344,7 @@ services:
     restart: unless-stopped
     command: ["-config.file=/etc/tempo.yaml"]
     volumes:
-      - ../observability/tempo.yaml:/etc/tempo.yaml:ro
+      - ../observability:/etc/observability:ro
       - tempo_data:/tmp/tempo
     networks:
       - binaq-internal
