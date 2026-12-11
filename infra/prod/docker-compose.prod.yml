@@ -348,7 +348,7 @@ services:
       - tempo_data:/tmp/tempo
     networks:
       - binaq-internal
-    mem_limit: 384m
+    mem_limit: 768m
 
   prometheus:
     image: prom/prometheus:v3.0.1
