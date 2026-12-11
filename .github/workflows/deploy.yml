@@ -126,6 +126,7 @@ jobs:
 
             # Sync latest infra/config files (Caddyfile, nginx, realm, compose)
             git fetch origin main
+            git clean -fd infra/observability
             git reset --hard origin/main
 
             # Log in to GHCR on the VPS and pull newly built images
