@@ -1,6 +1,6 @@
 import { CommonModule } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
-import { Component, OnDestroy, OnInit, computed, inject, input, signal } from '@angular/core';
+import { Component, ElementRef, OnDestroy, OnInit, ViewChild, computed, inject, input, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { AuthStateService } from '../../binaq-utils/core/services/auth-state-service';
@@ -21,7 +21,14 @@ export interface SignalMessage {
     | 'camera-on'
     | 'screen-share-started'
     | 'screen-share-stopped'
-    | 'request-keyframe';
+    | 'request-keyframe'
+    | 'wb-stroke'
+    | 'wb-clear'
+    | 'wb-sync'
+    | 'wb-toggle';
+  stroke?: WhiteboardStroke;
+  strokes?: WhiteboardStroke[];
+  active?: boolean;
   userId?: string;
   username?: string;
   text?: string;
@@ -30,6 +37,20 @@ export interface SignalMessage {
   iceServers?: RTCIceServer[];
   sdp?: RTCSessionDescriptionInit;
   candidate?: RTCIceCandidateInit;
+}
+
+export interface WhiteboardPoint {
+  x: number; // Normalized 0..1
+  y: number; // Normalized 0..1
+  p?: number; // Apple Pencil pressure 0..1
+}
+
+export interface WhiteboardStroke {
+  id: string;
+  tool: 'pen' | 'highlighter' | 'eraser';
+  color: string;
+  width: number;
+  points: WhiteboardPoint[];
 }
 
 export interface SpeakerTile {
@@ -103,6 +124,195 @@ export class LiveClassroomComponent implements OnInit, OnDestroy {
   private recordedChunks: Blob[] = [];
   private makingOffer = false;
 
+  @ViewChild('wbCanvas') set wbCanvasRef(ref: ElementRef<HTMLCanvasElement> | undefined) {
+    this.wbCanvasEl = ref?.nativeElement;
+    if (this.wbCanvasEl) {
+      setTimeout(() => this.resizeAndRedrawWhiteboard(), 0);
+    }
+  }
+
+  private wbCanvasEl?: HTMLCanvasElement;
+  private isDrawing = false;
+  private currentStroke: WhiteboardStroke | null = null;
+  private allStrokes: WhiteboardStroke[] = [];
+
+  readonly whiteboardOpen = signal(false);
+  readonly wbTool = signal<'pen' | 'highlighter' | 'eraser'>('pen');
+  readonly wbColor = signal('#0f172a');
+  readonly wbWidth = signal(3);
+  readonly wbGrid = signal<'blank' | 'grid' | 'lined'>('grid');
+  readonly wbPalette = ['#0f172a', '#4f46e5', '#059669', '#dc2626', '#d97706', '#0284c7'];
+
+  toggleWhiteboard(): void {
+    const next = !this.whiteboardOpen();
+    this.whiteboardOpen.set(next);
+    if (this.auth.canAuthor()) {
+      this.sendSignal({ type: 'wb-toggle', active: next });
+    }
+    if (next) {
+      setTimeout(() => this.resizeAndRedrawWhiteboard(), 0);
+    }
+  }
+
+  setWbGrid(mode: 'blank' | 'grid' | 'lined'): void {
+    this.wbGrid.set(mode);
+    this.resizeAndRedrawWhiteboard();
+  }
+
+  clearWhiteboard(): void {
+    this.allStrokes = [];
+    this.resizeAndRedrawWhiteboard();
+    if (this.auth.canAuthor()) {
+      this.sendSignal({ type: 'wb-clear' });
+    }
+  }
+
+  exportWhiteboardPng(): void {
+    if (!this.wbCanvasEl) return;
+    const link = document.createElement('a');
+    link.download = `binaq-whiteboard-${this.sessionId}.png`;
+    link.href = this.wbCanvasEl.toDataURL('image/png');
+    link.click();
+  }
+
+  onWbPointerDown(event: PointerEvent): void {
+    if (!this.wbCanvasEl) return;
+    // On iPadOS, reject finger touches when drawing with Apple Pencil (palm rejection)
+    if (event.pointerType === 'touch' && this.isDrawing) return;
+
+    event.preventDefault();
+    this.wbCanvasEl.setPointerCapture(event.pointerId);
+    this.isDrawing = true;
+
+    const pt = this.getNormalizedPoint(event);
+    this.currentStroke = {
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      tool: this.wbTool(),
+      color: this.wbColor(),
+      width: this.wbWidth(),
+      points: [pt],
+    };
+    this.drawStrokeSegment(this.currentStroke, pt, pt);
+  }
+
+  onWbPointerMove(event: PointerEvent): void {
+    if (!this.isDrawing || !this.currentStroke || !this.wbCanvasEl) return;
+    event.preventDefault();
+
+    const events = event.getCoalescedEvents ? event.getCoalescedEvents() : [event];
+    for (const ev of events) {
+      const prev = this.currentStroke.points[this.currentStroke.points.length - 1];
+      const next = this.getNormalizedPoint(ev);
+      this.currentStroke.points.push(next);
+      this.drawStrokeSegment(this.currentStroke, prev, next);
+    }
+  }
+
+  onWbPointerUp(event: PointerEvent): void {
+    if (!this.isDrawing || !this.currentStroke) return;
+    if (this.wbCanvasEl?.hasPointerCapture(event.pointerId)) {
+      this.wbCanvasEl.releasePointerCapture(event.pointerId);
+    }
+    this.isDrawing = false;
+    this.allStrokes.push(this.currentStroke);
+    this.sendSignal({ type: 'wb-stroke', stroke: this.currentStroke });
+    this.currentStroke = null;
+  }
+
+  private getNormalizedPoint(event: PointerEvent): WhiteboardPoint {
+    const rect = this.wbCanvasEl!.getBoundingClientRect();
+    return {
+      x: Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width)),
+      y: Math.max(0, Math.min(1, (event.clientY - rect.top) / rect.height)),
+      p: event.pressure && event.pressure > 0 ? event.pressure : 0.5,
+    };
+  }
+
+  private resizeAndRedrawWhiteboard(): void {
+    const canvas = this.wbCanvasEl;
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    if (rect.width > 0 && rect.height > 0) {
+      canvas.width = Math.round(rect.width * dpr);
+      canvas.height = Math.round(rect.height * dpr);
+    }
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    // Optional math grid or lined paper background
+    const grid = this.wbGrid();
+    if (grid !== 'blank') {
+      ctx.strokeStyle = '#e2e8f0';
+      ctx.lineWidth = 1 * dpr;
+      const step = 32 * dpr;
+      for (let y = step; y < canvas.height; y += step) {
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(canvas.width, y);
+        ctx.stroke();
+      }
+      if (grid === 'grid') {
+        for (let x = step; x < canvas.width; x += step) {
+          ctx.beginPath();
+          ctx.moveTo(x, 0);
+          ctx.lineTo(x, canvas.height);
+          ctx.stroke();
+        }
+      }
+    }
+
+    for (const stroke of this.allStrokes) {
+      for (let i = 1; i < stroke.points.length; i++) {
+        this.drawStrokeSegment(stroke, stroke.points[i - 1], stroke.points[i]);
+      }
+      if (stroke.points.length === 1) {
+        this.drawStrokeSegment(stroke, stroke.points[0], stroke.points[0]);
+      }
+    }
+  }
+
+  private drawStrokeSegment(
+    stroke: WhiteboardStroke,
+    from: WhiteboardPoint,
+    to: WhiteboardPoint,
+  ): void {
+    const canvas = this.wbCanvasEl;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const pressureScale = stroke.tool === 'pen' ? 0.65 + (to.p ?? 0.5) * 0.85 : 1;
+
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
+    if (stroke.tool === 'eraser') {
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = stroke.width * 5 * dpr;
+      ctx.globalAlpha = 1;
+    } else if (stroke.tool === 'highlighter') {
+      ctx.strokeStyle = stroke.color;
+      ctx.lineWidth = stroke.width * 4 * dpr;
+      ctx.globalAlpha = 0.28;
+    } else {
+      ctx.strokeStyle = stroke.color;
+      ctx.lineWidth = stroke.width * pressureScale * dpr;
+      ctx.globalAlpha = 1;
+    }
+
+    ctx.beginPath();
+    ctx.moveTo(from.x * canvas.width, from.y * canvas.height);
+    ctx.lineTo(to.x * canvas.width, to.y * canvas.height);
+    ctx.stroke();
+    ctx.restore();
+  }
+
   ngOnInit(): void {
     this.auth.ensureAuthenticated().subscribe(() => {
       this.connectToRoom();
@@ -133,169 +343,6 @@ export class LiveClassroomComponent implements OnInit, OnDestroy {
 
     this.speakers.update((list) => [...list.filter((t) => t.userId !== speakerId), tile]);
   }
-
-  // private async connectToRoom(): Promise<void> {
-  //   this.pc = new RTCPeerConnection({ iceServers: [] });
-
-  //   this.pc.onicecandidate = (event) => {
-  //     if (event.candidate) {
-  //       this.sendSignal({ type: 'candidate', candidate: event.candidate.toJSON() });
-  //     }
-  //   };
-
-  //   this.pc.oniceconnectionstatechange = () => {
-  //     const state = this.pc?.iceConnectionState;
-  //     if (state === 'failed') {
-  //       this.errorMessage.set('WebRTC media connection failed (ICE check failed).');
-  //     } else if (state === 'connected' || state === 'completed') {
-  //       this.errorMessage.set(null);
-  //     }
-  //   };
-
-  //   let initialOfferSent = false;
-  //   const sendInitialOffer = async () => {
-  //     if (initialOfferSent || !this.pc || !this.ws || this.ws.readyState !== WebSocket.OPEN) {
-  //       return;
-  //     }
-  //     initialOfferSent = true;
-  //     try {
-  //       this.makingOffer = true;
-  //       const offer = await this.pc.createOffer();
-  //       await this.pc.setLocalDescription(offer);
-  //       this.sendSignal({ type: 'offer', sdp: offer });
-  //     } finally {
-  //       this.makingOffer = false;
-  //     }
-  //   };
-
-  //   this.pc.onnegotiationneeded = async () => {
-  //     if (
-  //       !initialOfferSent ||
-  //       !this.pc ||
-  //       !this.ws ||
-  //       this.ws.readyState !== WebSocket.OPEN ||
-  //       this.makingOffer
-  //     ) {
-  //       return;
-  //     }
-  //     try {
-  //       this.makingOffer = true;
-  //       const offer = await this.pc.createOffer();
-  //       await this.pc.setLocalDescription(offer);
-  //       this.sendSignal({ type: 'offer', sdp: offer });
-  //     } finally {
-  //       this.makingOffer = false;
-  //     }
-  //   };
-
-  //   this.pc.addTransceiver('video', { direction: 'recvonly' });
-  //   this.pc.addTransceiver('audio', { direction: 'recvonly' });
-
-  //   this.pc.ontrack = (event) => {
-  //     if (event.track.kind !== 'video') {
-  //       return;
-  //     }
-
-  //     const remoteStream = event.streams?.[0] ?? new MediaStream([event.track]);
-  //     const speakerId = remoteStream.id.split('_')[0];
-  //     const myId = this.auth.userId();
-  //     if (speakerId === myId) return;
-
-  //     const speakerName = this.participantsMap()[speakerId] || 'Participant';
-
-  //     this.speakers.update((list) => {
-  //       const filtered = list.filter((t) => t.userId !== speakerId);
-  //       return [
-  //         ...filtered,
-  //         {
-  //           userId: speakerId,
-  //           username: speakerName,
-  //           stream: remoteStream,
-  //           isLocal: false,
-  //           videoEnabled: true,
-  //         },
-  //       ];
-  //     });
-
-  //     this.sendSignal({ type: 'request-keyframe' });
-  //   };
-
-  //   const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-  //   const wsUrl = `${proto}//${window.location.host}/ws/live?session_id=${encodeURIComponent(this.sessionId)}`;
-  //   this.ws = new WebSocket(wsUrl);
-
-  //   this.ws.onopen = () => {
-  //     this.connected.set(true);
-  //     // Fallback if server doesn't emit ice-config within 600ms
-  //     setTimeout(() => void sendInitialOffer(), 600);
-  //   };
-
-  //   this.ws.onclose = () => this.connected.set(false);
-
-  //   this.ws.onmessage = async (event) => {
-  //     const msg: SignalMessage = JSON.parse(event.data);
-
-  //     if (msg.type === 'ice-config' && msg.iceServers && this.pc) {
-  //       this.pc.setConfiguration({ iceServers: msg.iceServers });
-  //       await sendInitialOffer();
-  //     } else if (msg.type === 'offer' && msg.sdp && this.pc) {
-  //       await this.pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
-  //       const answer = await this.pc.createAnswer();
-  //       await this.pc.setLocalDescription(answer);
-  //       this.sendSignal({ type: 'answer', sdp: answer });
-  //     } else if (msg.type === 'answer' && msg.sdp && this.pc) {
-  //       await this.pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
-  //     } else if (msg.type === 'candidate' && msg.candidate && this.pc) {
-  //       await this.pc.addIceCandidate(new RTCIceCandidate(msg.candidate));
-  //     } else if (msg.type === 'peers' && msg.participants) {
-  //       this.participantsMap.set(msg.participants);
-  //       this.speakers.update((list) =>
-  //         list.map((t) => ({
-  //           ...t,
-  //           username: t.isLocal ? this.auth.username() : msg.participants![t.userId] || t.username,
-  //         })),
-  //       );
-  //     } else if (msg.type === 'peer-left' && msg.userId) {
-  //       this.speakers.update((list) => list.filter((t) => t.userId !== msg.userId));
-  //       if (this.activePresenterId() === msg.userId) {
-  //         this.activePresenterId.set(null);
-  //       }
-  //     } else if (msg.type === 'camera-off' && msg.userId) {
-  //       this.speakers.update((list) =>
-  //         list.map((t) => (t.userId === msg.userId ? { ...t, videoEnabled: false } : t)),
-  //       );
-  //     } else if (msg.type === 'camera-on' && msg.userId) {
-  //       this.speakers.update((list) =>
-  //         list.map((t) => (t.userId === msg.userId ? { ...t, videoEnabled: true } : t)),
-  //       );
-  //     } else if (msg.type === 'screen-share-started' && msg.userId) {
-  //       this.activePresenterId.set(msg.userId);
-  //       this.speakers.update((list) =>
-  //         list.map((t) => (t.userId === msg.userId ? { ...t, videoEnabled: true } : t)),
-  //       );
-  //     } else if (msg.type === 'screen-share-stopped' && msg.userId) {
-  //       if (this.activePresenterId() === msg.userId) {
-  //         this.activePresenterId.set(null);
-  //       }
-  //     } else if (msg.type === 'force-mute') {
-  //       this.localStream?.getAudioTracks().forEach((t) => (t.enabled = false));
-  //       this.micOn.set(false);
-  //       this.errorMessage.set('Your microphone was muted by the instructor.');
-  //     } else if (msg.type === 'chat' && msg.text) {
-  //       this.chatMessages.update((msgs) => [
-  //         ...msgs,
-  //         {
-  //           userId: msg.userId || '',
-  //           username: msg.username || 'Learner',
-  //           text: msg.text!,
-  //           timestamp: msg.timestamp || '',
-  //         },
-  //       ]);
-  //     } else if (msg.type === 'error' && msg.text) {
-  //       this.errorMessage.set(msg.text);
-  //     }
-  //   };
-  // }
 
   async toggleCamera(): Promise<void> {
     if (!this.pc) return;
@@ -684,6 +731,28 @@ export class LiveClassroomComponent implements OnInit, OnDestroy {
         ]);
       } else if (msg.type === 'error' && msg.text) {
         this.errorMessage.set(msg.text);
+      } else if (msg.type === 'wb-stroke' && msg.stroke) {
+        this.allStrokes.push(msg.stroke);
+        if (!this.whiteboardOpen()) {
+          this.whiteboardOpen.set(true);
+          setTimeout(() => this.resizeAndRedrawWhiteboard(), 0);
+        } else {
+          for (let i = 1; i < msg.stroke.points.length; i++) {
+            this.drawStrokeSegment(msg.stroke, msg.stroke.points[i - 1], msg.stroke.points[i]);
+          }
+        }
+      } else if (msg.type === 'wb-clear') {
+        this.allStrokes = [];
+        this.resizeAndRedrawWhiteboard();
+      } else if (msg.type === 'wb-sync' && msg.strokes) {
+        this.allStrokes = msg.strokes;
+        this.whiteboardOpen.set(true);
+        setTimeout(() => this.resizeAndRedrawWhiteboard(), 0);
+      } else if (msg.type === 'wb-toggle') {
+        this.whiteboardOpen.set(Boolean(msg.active));
+        if (msg.active) {
+          setTimeout(() => this.resizeAndRedrawWhiteboard(), 0);
+        }
       }
     };
   }

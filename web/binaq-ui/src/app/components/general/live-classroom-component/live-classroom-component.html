@@ -46,7 +46,126 @@
   <div class="grid flex-1 grid-cols-1 lg:grid-cols-4">
     <!-- Zoom-Style Responsive Video Grid -->
     <main class="flex flex-col justify-between p-4 lg:col-span-3">
-      @if (spotlightTile(); as spotlight) {
+            @if (whiteboardOpen()) {
+        <!-- COLLABORATIVE APPLE PENCIL WHITEBOARD STAGE -->
+        <div class="flex flex-1 flex-col gap-3 xl:flex-row">
+          <div class="flex flex-1 flex-col overflow-hidden rounded-2xl border-2 border-indigo-500/70 bg-white shadow-2xl">
+            <!-- Whiteboard Toolbar -->
+            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-100 px-3 py-2 text-slate-800">
+              <div class="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  (click)="wbTool.set('pen')"
+                  [class]="wbTool() === 'pen' ? 'bg-indigo-600 text-white' : 'bg-white text-slate-700 hover:bg-slate-200'"
+                  class="rounded-lg px-2.5 py-1 text-xs font-bold transition"
+                >
+                  Pen
+                </button>
+                <button
+                  type="button"
+                  (click)="wbTool.set('highlighter')"
+                  [class]="wbTool() === 'highlighter' ? 'bg-amber-500 text-white' : 'bg-white text-slate-700 hover:bg-slate-200'"
+                  class="rounded-lg px-2.5 py-1 text-xs font-bold transition"
+                >
+                  Highlight
+                </button>
+                <button
+                  type="button"
+                  (click)="wbTool.set('eraser')"
+                  [class]="wbTool() === 'eraser' ? 'bg-slate-800 text-white' : 'bg-white text-slate-700 hover:bg-slate-200'"
+                  class="rounded-lg px-2.5 py-1 text-xs font-bold transition"
+                >
+                  Eraser
+                </button>
+
+                <span class="mx-1 h-4 w-px bg-slate-300"></span>
+
+                @for (c of wbPalette; track c) {
+                  <button
+                    type="button"
+                    (click)="wbColor.set(c); wbTool.set('pen')"
+                    [style.background-color]="c"
+                    [class.ring-2]="wbColor() === c && wbTool() !== 'eraser'"
+                    class="h-5 w-5 rounded-full ring-indigo-600 ring-offset-1 transition"
+                  ></button>
+                }
+
+                <span class="mx-1 h-4 w-px bg-slate-300"></span>
+
+                <select
+                  [ngModel]="wbWidth()"
+                  (ngModelChange)="wbWidth.set(+$event)"
+                  class="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs font-semibold"
+                >
+                  <option [ngValue]="2">Fine</option>
+                  <option [ngValue]="3">Medium</option>
+                  <option [ngValue]="6">Bold</option>
+                </select>
+
+                <select
+                  [ngModel]="wbGrid()"
+                  (ngModelChange)="setWbGrid($event)"
+                  class="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs font-semibold"
+                >
+                  <option value="grid">Math Grid</option>
+                  <option value="lined">Lined Paper</option>
+                  <option value="blank">Blank</option>
+                </select>
+              </div>
+
+              <div class="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  (click)="exportWhiteboardPng()"
+                  class="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-200"
+                >
+                  Save PNG
+                </button>
+                @if (auth.canAuthor()) {
+                  <button
+                    type="button"
+                    (click)="clearWhiteboard()"
+                    class="rounded-lg bg-rose-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-rose-500"
+                  >
+                    Clear Board
+                  </button>
+                }
+              </div>
+            </div>
+
+            <!-- Touch-Action None Canvas for Smooth Apple Pencil Handwriting -->
+            <canvas
+              #wbCanvas
+              (pointerdown)="onWbPointerDown($event)"
+              (pointermove)="onWbPointerMove($event)"
+              (pointerup)="onWbPointerUp($event)"
+              (pointercancel)="onWbPointerUp($event)"
+              class="h-[68vh] w-full flex-1 cursor-crosshair touch-none select-none bg-white"
+            ></canvas>
+          </div>
+
+          <!-- Active Cameras Strip Alongside Whiteboard -->
+          @if (visibleSpeakers().length > 0) {
+            <div class="flex gap-3 overflow-x-auto xl:w-56 xl:flex-col xl:overflow-y-auto">
+              @for (tile of visibleSpeakers(); track tile.userId) {
+                <div class="relative aspect-video w-40 shrink-0 overflow-hidden rounded-xl border border-slate-800 bg-slate-900 shadow xl:w-full">
+                  <video
+                    [srcObject]="tile.stream"
+                    [muted]="tile.isLocal"
+                    autoplay
+                    playsinline
+                    class="h-full w-full object-cover"
+                    [class.scale-x-[-1]]="tile.isLocal"
+                  ></video>
+                  <div class="absolute inset-x-2 bottom-2 rounded-lg bg-slate-950/75 px-2 py-0.5 text-[11px] font-semibold text-white">
+                    {{ tile.username }}
+                  </div>
+                </div>
+              }
+            </div>
+          }
+        </div>
+      } @else if (spotlightTile(); as spotlight) {
         <!-- LION'S SHARE SCREEN-SHARE SPOTLIGHT LAYOUT -->
         <div class="flex flex-1 flex-col gap-3 xl:flex-row">
           <!-- Main Screen Share Stage (~80% width) -->
@@ -169,7 +288,14 @@
         >
           {{ isScreenSharing() ? 'Stop Screen Share' : 'Share Screen' }}
         </button>
-
+        <button
+          type="button"
+          (click)="toggleWhiteboard()"
+          [class]="whiteboardOpen() ? 'bg-indigo-600 text-white' : 'bg-slate-800 text-slate-200 hover:bg-slate-700'"
+          class="rounded-xl px-4 py-2 text-xs font-semibold transition"
+        >
+          {{ whiteboardOpen() ? 'Close Whiteboard' : 'Whiteboard' }}
+        </button>
         <a
           routerLink="/dashboard"
           class="rounded-xl bg-rose-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-rose-500"

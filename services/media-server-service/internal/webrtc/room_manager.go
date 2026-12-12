@@ -46,12 +46,22 @@ type BroadcasterInfo struct {
 	Tracks    []*webrtc.TrackLocalStaticRTP
 }
 
+// type Room struct {
+// 	ID           string
+// 	CourseID     string
+// 	TenantID     string
+// 	Peers        map[string]*PeerSession
+// 	Broadcasters map[string]*BroadcasterInfo
+// 	mu           sync.RWMutex
+// }
+
 type Room struct {
 	ID           string
 	CourseID     string
 	TenantID     string
 	Peers        map[string]*PeerSession
 	Broadcasters map[string]*BroadcasterInfo
+	Whiteboard   []json.RawMessage
 	mu           sync.RWMutex
 }
 
@@ -76,8 +86,20 @@ type RoomManager struct {
 	Verifier *auth.Verifier
 }
 
+// type SignalMessage struct {
+// 	Type         string                     `json:"type"` // "offer", "answer", "candidate", "chat", "peers", "peer-left", "ice-config"
+// 	UserID       string                     `json:"userId,omitempty"`
+// 	Username     string                     `json:"username,omitempty"`
+// 	Text         string                     `json:"text,omitempty"`
+// 	Timestamp    string                     `json:"timestamp,omitempty"`
+// 	Participants map[string]string          `json:"participants,omitempty"`
+// 	ICEServers   []webrtc.ICEServer         `json:"iceServers,omitempty"`
+// 	SDP          *webrtc.SessionDescription `json:"sdp,omitempty"`
+// 	Candidate    *webrtc.ICECandidateInit   `json:"candidate,omitempty"`
+// }
+
 type SignalMessage struct {
-	Type         string                     `json:"type"` // "offer", "answer", "candidate", "chat", "peers", "peer-left", "ice-config"
+	Type         string                     `json:"type"` // "offer", "answer", "candidate", "chat", "peers", "peer-left", "ice-config", "wb-stroke", "wb-clear", "wb-sync", "wb-toggle"
 	UserID       string                     `json:"userId,omitempty"`
 	Username     string                     `json:"username,omitempty"`
 	Text         string                     `json:"text,omitempty"`
@@ -86,6 +108,9 @@ type SignalMessage struct {
 	ICEServers   []webrtc.ICEServer         `json:"iceServers,omitempty"`
 	SDP          *webrtc.SessionDescription `json:"sdp,omitempty"`
 	Candidate    *webrtc.ICECandidateInit   `json:"candidate,omitempty"`
+	Stroke       json.RawMessage            `json:"stroke,omitempty"`
+	Strokes      []json.RawMessage          `json:"strokes,omitempty"`
+	Active       bool                       `json:"active,omitempty"`
 }
 
 func NewRoomManager() *RoomManager {
@@ -302,6 +327,17 @@ func (rm *RoomManager) HandleSignalingWS(w http.ResponseWriter, r *http.Request)
 		ICEServers: iceServers,
 	})
 
+	room.mu.RLock()
+	if len(room.Whiteboard) > 0 {
+		wbCopy := append([]json.RawMessage(nil), room.Whiteboard...)
+		session.SendJSON(SignalMessage{
+			Type:    "wb-sync",
+			Strokes: wbCopy,
+			Active:  true,
+		})
+	}
+	room.mu.RUnlock()
+
 	pingDone := make(chan struct{})
 	defer close(pingDone)
 	go rm.startKeepAlive(session, pingDone)
@@ -465,6 +501,62 @@ func (rm *RoomManager) readSignalingLoop(
 		}
 
 		switch msg.Type {
+		case "wb-stroke":
+			if len(msg.Stroke) == 0 {
+				continue
+			}
+			relayMsg := SignalMessage{
+				Type:     "wb-stroke",
+				UserID:   userID,
+				Username: username,
+				Stroke:   msg.Stroke,
+			}
+			room.mu.Lock()
+			if len(room.Whiteboard) < 5000 {
+				room.Whiteboard = append(room.Whiteboard, msg.Stroke)
+			}
+			for peerID, p := range room.Peers {
+				if peerID != userID {
+					p.SendJSON(relayMsg)
+				}
+			}
+			room.mu.Unlock()
+
+		case "wb-clear":
+			if !isModerator {
+				continue
+			}
+			relayMsg := SignalMessage{
+				Type:   "wb-clear",
+				UserID: userID,
+			}
+			room.mu.Lock()
+			room.Whiteboard = nil
+			for peerID, p := range room.Peers {
+				if peerID != userID {
+					p.SendJSON(relayMsg)
+				}
+			}
+			room.mu.Unlock()
+
+		case "wb-toggle":
+			if !isModerator {
+				continue
+			}
+			relayMsg := SignalMessage{
+				Type:     "wb-toggle",
+				UserID:   userID,
+				Username: username,
+				Active:   msg.Active,
+			}
+			room.mu.RLock()
+			for peerID, p := range room.Peers {
+				if peerID != userID {
+					p.SendJSON(relayMsg)
+				}
+			}
+			room.mu.RUnlock()
+
 		case "offer":
 			if msg.SDP == nil {
 				continue
@@ -542,4 +634,3 @@ func (rm *RoomManager) readSignalingLoop(
 		}
 	}
 }
-
