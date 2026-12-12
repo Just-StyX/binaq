@@ -86,18 +86,6 @@ type RoomManager struct {
 	Verifier *auth.Verifier
 }
 
-// type SignalMessage struct {
-// 	Type         string                     `json:"type"` // "offer", "answer", "candidate", "chat", "peers", "peer-left", "ice-config"
-// 	UserID       string                     `json:"userId,omitempty"`
-// 	Username     string                     `json:"username,omitempty"`
-// 	Text         string                     `json:"text,omitempty"`
-// 	Timestamp    string                     `json:"timestamp,omitempty"`
-// 	Participants map[string]string          `json:"participants,omitempty"`
-// 	ICEServers   []webrtc.ICEServer         `json:"iceServers,omitempty"`
-// 	SDP          *webrtc.SessionDescription `json:"sdp,omitempty"`
-// 	Candidate    *webrtc.ICECandidateInit   `json:"candidate,omitempty"`
-// }
-
 type SignalMessage struct {
 	Type         string                     `json:"type"` // "offer", "answer", "candidate", "chat", "peers", "peer-left", "ice-config", "wb-stroke", "wb-clear", "wb-sync", "wb-toggle"
 	UserID       string                     `json:"userId,omitempty"`
@@ -110,6 +98,7 @@ type SignalMessage struct {
 	Candidate    *webrtc.ICECandidateInit   `json:"candidate,omitempty"`
 	Stroke       json.RawMessage            `json:"stroke,omitempty"`
 	Strokes      []json.RawMessage          `json:"strokes,omitempty"`
+	StrokeID     string                     `json:"strokeId,omitempty"`
 	Active       bool                       `json:"active,omitempty"`
 }
 
@@ -532,6 +521,52 @@ func (rm *RoomManager) readSignalingLoop(
 			}
 			room.mu.Lock()
 			room.Whiteboard = nil
+			for peerID, p := range room.Peers {
+				if peerID != userID {
+					p.SendJSON(relayMsg)
+				}
+			}
+			room.mu.Unlock()
+
+		case "wb-undo":
+			if msg.StrokeID == "" {
+				continue
+			}
+			relayMsg := SignalMessage{
+				Type:     "wb-undo",
+				UserID:   userID,
+				StrokeID: msg.StrokeID,
+			}
+			room.mu.Lock()
+			for i := len(room.Whiteboard) - 1; i >= 0; i-- {
+				var meta struct {
+					ID string `json:"id"`
+				}
+				if json.Unmarshal(room.Whiteboard[i], &meta) == nil && meta.ID == msg.StrokeID {
+					room.Whiteboard = append(room.Whiteboard[:i], room.Whiteboard[i+1:]...)
+					break
+				}
+			}
+			for peerID, p := range room.Peers {
+				if peerID != userID {
+					p.SendJSON(relayMsg)
+				}
+			}
+			room.mu.Unlock()
+
+		case "wb-redo":
+			if len(msg.Stroke) == 0 {
+				continue
+			}
+			relayMsg := SignalMessage{
+				Type:   "wb-redo",
+				UserID: userID,
+				Stroke: msg.Stroke,
+			}
+			room.mu.Lock()
+			if len(room.Whiteboard) < 5000 {
+				room.Whiteboard = append(room.Whiteboard, msg.Stroke)
+			}
 			for peerID, p := range room.Peers {
 				if peerID != userID {
 					p.SendJSON(relayMsg)

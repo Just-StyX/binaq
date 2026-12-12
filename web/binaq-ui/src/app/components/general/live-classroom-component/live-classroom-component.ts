@@ -1,6 +1,6 @@
 import { CommonModule } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
-import { Component, ElementRef, OnDestroy, OnInit, ViewChild, computed, inject, input, signal } from '@angular/core';
+import { Component, ElementRef, HostListener, OnDestroy, OnInit, ViewChild, computed, inject, input, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { AuthStateService } from '../../binaq-utils/core/services/auth-state-service';
@@ -25,9 +25,12 @@ export interface SignalMessage {
     | 'wb-stroke'
     | 'wb-clear'
     | 'wb-sync'
-    | 'wb-toggle';
+    | 'wb-toggle'
+    | 'wb-undo'
+    | 'wb-redo';
   stroke?: WhiteboardStroke;
   strokes?: WhiteboardStroke[];
+  strokeId?: string;
   active?: boolean;
   userId?: string;
   username?: string;
@@ -124,6 +127,60 @@ export class LiveClassroomComponent implements OnInit, OnDestroy {
   private recordedChunks: Blob[] = [];
   private makingOffer = false;
 
+  private redoStack: WhiteboardStroke[] = [];
+  private tempBarrelEraser = false;
+
+  readonly canUndo = signal(false);
+  readonly canRedo = signal(false);
+
+  @HostListener('window:keydown', ['$event'])
+  onWindowKeyDown(event: KeyboardEvent): void {
+    if (!this.whiteboardOpen()) return;
+    const tag = (event.target as HTMLElement)?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+
+    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'z') {
+      event.preventDefault();
+      if (event.shiftKey) {
+        this.redoWhiteboard();
+      } else {
+        this.undoWhiteboard();
+      }
+    } else if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'y') {
+      event.preventDefault();
+      this.redoWhiteboard();
+    }
+  }
+
+  private syncUndoRedoSignals(): void {
+    const myPrefix = `${this.auth.userId() || 'local'}:`;
+    this.canUndo.set(this.allStrokes.some((s) => s.id.startsWith(myPrefix)));
+    this.canRedo.set(this.redoStack.length > 0);
+  }
+
+  undoWhiteboard(): void {
+    const myPrefix = `${this.auth.userId() || 'local'}:`;
+    for (let i = this.allStrokes.length - 1; i >= 0; i--) {
+      if (this.allStrokes[i].id.startsWith(myPrefix)) {
+        const [removed] = this.allStrokes.splice(i, 1);
+        this.redoStack.push(removed);
+        this.syncUndoRedoSignals();
+        this.resizeAndRedrawWhiteboard();
+        this.sendSignal({ type: 'wb-undo', strokeId: removed.id });
+        return;
+      }
+    }
+  }
+
+  redoWhiteboard(): void {
+    const restored = this.redoStack.pop();
+    if (!restored) return;
+    this.allStrokes.push(restored);
+    this.syncUndoRedoSignals();
+    this.resizeAndRedrawWhiteboard();
+    this.sendSignal({ type: 'wb-redo', stroke: restored });
+  }
+
   @ViewChild('wbCanvas') set wbCanvasRef(ref: ElementRef<HTMLCanvasElement> | undefined) {
     this.wbCanvasEl = ref?.nativeElement;
     if (this.wbCanvasEl) {
@@ -161,6 +218,8 @@ export class LiveClassroomComponent implements OnInit, OnDestroy {
 
   clearWhiteboard(): void {
     this.allStrokes = [];
+    this.redoStack = [];
+    this.syncUndoRedoSignals();
     this.resizeAndRedrawWhiteboard();
     if (this.auth.canAuthor()) {
       this.sendSignal({ type: 'wb-clear' });
@@ -173,26 +232,6 @@ export class LiveClassroomComponent implements OnInit, OnDestroy {
     link.download = `binaq-whiteboard-${this.sessionId}.png`;
     link.href = this.wbCanvasEl.toDataURL('image/png');
     link.click();
-  }
-
-  onWbPointerDown(event: PointerEvent): void {
-    if (!this.wbCanvasEl) return;
-    // On iPadOS, reject finger touches when drawing with Apple Pencil (palm rejection)
-    if (event.pointerType === 'touch' && this.isDrawing) return;
-
-    event.preventDefault();
-    this.wbCanvasEl.setPointerCapture(event.pointerId);
-    this.isDrawing = true;
-
-    const pt = this.getNormalizedPoint(event);
-    this.currentStroke = {
-      id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-      tool: this.wbTool(),
-      color: this.wbColor(),
-      width: this.wbWidth(),
-      points: [pt],
-    };
-    this.drawStrokeSegment(this.currentStroke, pt, pt);
   }
 
   onWbPointerMove(event: PointerEvent): void {
@@ -208,13 +247,45 @@ export class LiveClassroomComponent implements OnInit, OnDestroy {
     }
   }
 
+  onWbPointerDown(event: PointerEvent): void {
+    if (!this.wbCanvasEl) return;
+    if (event.pointerType === 'touch' && this.isDrawing) return;
+
+    event.preventDefault();
+    this.wbCanvasEl.setPointerCapture(event.pointerId);
+    this.isDrawing = true;
+
+    // Detect hardware stylus eraser:
+    // - Wacom / XP-Pen / Huion flipped pen eraser or barrel eraser button (button === 5 or buttons & 32)
+    // - Secondary barrel button right-click (button === 2 or buttons === 2)
+    const isHardwareEraser =
+      event.button === 5 || (event.buttons & 32) !== 0 || event.button === 2 || event.buttons === 2;
+
+    this.tempBarrelEraser = isHardwareEraser && this.wbTool() !== 'eraser';
+    const activeTool = isHardwareEraser ? 'eraser' : this.wbTool();
+
+    const myId = this.auth.userId() || 'local';
+    const pt = this.getNormalizedPoint(event);
+    this.currentStroke = {
+      id: `${myId}:${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      tool: activeTool,
+      color: this.wbColor(),
+      width: this.wbWidth(),
+      points: [pt],
+    };
+    this.drawStrokeSegment(this.currentStroke, pt, pt);
+  }
+
   onWbPointerUp(event: PointerEvent): void {
     if (!this.isDrawing || !this.currentStroke) return;
     if (this.wbCanvasEl?.hasPointerCapture(event.pointerId)) {
       this.wbCanvasEl.releasePointerCapture(event.pointerId);
     }
     this.isDrawing = false;
+    this.tempBarrelEraser = false;
     this.allStrokes.push(this.currentStroke);
+    this.redoStack = [];
+    this.syncUndoRedoSignals();
     this.sendSignal({ type: 'wb-stroke', stroke: this.currentStroke });
     this.currentStroke = null;
   }
@@ -741,9 +812,6 @@ export class LiveClassroomComponent implements OnInit, OnDestroy {
             this.drawStrokeSegment(msg.stroke, msg.stroke.points[i - 1], msg.stroke.points[i]);
           }
         }
-      } else if (msg.type === 'wb-clear') {
-        this.allStrokes = [];
-        this.resizeAndRedrawWhiteboard();
       } else if (msg.type === 'wb-sync' && msg.strokes) {
         this.allStrokes = msg.strokes;
         this.whiteboardOpen.set(true);
@@ -753,6 +821,17 @@ export class LiveClassroomComponent implements OnInit, OnDestroy {
         if (msg.active) {
           setTimeout(() => this.resizeAndRedrawWhiteboard(), 0);
         }
+      } else if (msg.type === 'wb-clear') {
+        this.allStrokes = [];
+        this.redoStack = [];
+        this.syncUndoRedoSignals();
+        this.resizeAndRedrawWhiteboard();
+      } else if (msg.type === 'wb-undo' && msg.strokeId) {
+        this.allStrokes = this.allStrokes.filter((s) => s.id !== msg.strokeId);
+        this.resizeAndRedrawWhiteboard();
+      } else if (msg.type === 'wb-redo' && msg.stroke) {
+        this.allStrokes.push(msg.stroke);
+        this.resizeAndRedrawWhiteboard();
       }
     };
   }

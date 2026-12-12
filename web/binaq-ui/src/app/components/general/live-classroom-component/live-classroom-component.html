@@ -116,6 +116,24 @@
               <div class="flex items-center gap-1.5">
                 <button
                   type="button"
+                  (click)="undoWhiteboard()"
+                  [disabled]="!canUndo()"
+                  title="Undo (Ctrl+Z / Cmd+Z)"
+                  class="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-200 disabled:opacity-40"
+                >
+                  &#8630; Undo
+                </button>
+                <button
+                  type="button"
+                  (click)="redoWhiteboard()"
+                  [disabled]="!canRedo()"
+                  title="Redo (Ctrl+Shift+Z / Cmd+Shift+Z)"
+                  class="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-200 disabled:opacity-40"
+                >
+                  &#8631; Redo
+                </button>
+                <button
+                  type="button"
                   (click)="exportWhiteboardPng()"
                   class="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-200"
                 >
@@ -136,6 +154,7 @@
             <!-- Touch-Action None Canvas for Smooth Apple Pencil Handwriting -->
             <canvas
               #wbCanvas
+              (contextmenu)="$event.preventDefault()"
               (pointerdown)="onWbPointerDown($event)"
               (pointermove)="onWbPointerMove($event)"
               (pointerup)="onWbPointerUp($event)"
